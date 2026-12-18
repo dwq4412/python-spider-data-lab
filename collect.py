@@ -43,6 +43,13 @@ def allowed(url, source, policy):
                 and policy.can_fetch(url, AGENT))
 
 
+def seed_url(url, source):
+    normalized = canonical(url)
+    if urlsplit(normalized).netloc != SITES[source][1] or not normalized.startswith("https://"):
+        raise ValueError("文章地址须与 --source 对应，且使用 HTTPS")
+    return normalized
+
+
 def links(response, source):
     selector = 'a[href*="/news/"]' if source == "conservation" else "h2 a, h3 a, a.h2__link"
     found = {}
@@ -114,19 +121,17 @@ class NewsSpider(scrapy.Spider):
         job = self.job
         if response.status != 200:
             job.error(response.url, response.status)
-            if response.status in (403, 429):
-                return
-        else:
-            self.pages += 1
-            before = len(self.seen)
-            self.seen.update(dict.fromkeys(links(response, job.source)))
-            job.report["pages"].append(len(self.seen) - before)
-            href = response.css('a[rel="next"]::attr(href), .pager__item--next a::attr(href), '
-                                'a.next::attr(href)').get()
-            if href and self.pages < job.pages and len(self.seen) > before:
-                url = response.urljoin(href)
-                if job.permitted(url):
-                    return scrapy.Request(url, self.parse, errback=self.failed)
+            return
+        self.pages += 1
+        before = len(self.seen)
+        self.seen.update(dict.fromkeys(links(response, job.source)))
+        job.report["pages"].append(len(self.seen) - before)
+        href = response.css('a[rel="next"]::attr(href), .pager__item--next a::attr(href), '
+                            'a.next::attr(href)').get()
+        if href and self.pages < job.pages and len(self.seen) > before:
+            url = response.urljoin(href)
+            if job.permitted(url):
+                return scrapy.Request(url, self.parse, errback=self.failed)
         return self.begin(job.candidates(self.seen))
 
     def begin(self, urls):
@@ -178,6 +183,7 @@ class NewsSpider(scrapy.Spider):
                 if not article["published"]:
                     job.error(url, "缺日期")
                 elif not in_window(article["published"]):
+                    job.client.sadd(job.outside, url)
                     job.counts["outside"] += 1
                 elif not article["title"] or len(article["body"]) < 300:
                     job.error(url, "标题为空或正文不足 300 字符")
@@ -201,14 +207,16 @@ class NewsSpider(scrapy.Spider):
         self.release()
         if hasattr(self, "pending"):
             return self.next_article()
-        return self.begin(self.job.candidates(self.seen))
+
 
 class Job:
     def __init__(self, args):
         replay = json.loads(args.replay.read_text(encoding="utf-8")) if args.replay else None
         self.source = replay["source"] if replay else args.source
-        self.pages, self.limit = args.pages, args.limit
+        self.pages, self.limit, self.offset = args.pages, args.limit, args.offset
         self.seeds = replay["candidates"] if replay else None
+        if args.url:
+            self.seeds = [seed_url(args.url, self.source)]
         root = "https://" + SITES[self.source][1]
         self.home = root + SECTIONS[self.source][0]
         self.robots = root + "/robots.txt"
@@ -217,6 +225,7 @@ class Job:
         self.client.ping()
         self.prefix = "climate:" + sha256(str(args.db.resolve()).encode()).hexdigest()[:16] + ":"
         self.done = self.prefix + "done"
+        self.outside = self.prefix + "outside"
         self.db = connect(args.db)
         self.counts = Counter()
         self.report = dict(source=self.source, started=datetime.now().isoformat(timespec="seconds"),
@@ -237,7 +246,16 @@ class Job:
         """, (self.source,))
         urls = dict.fromkeys(row[0] for row in rows)
         urls.update(dict.fromkeys(found))
-        return list(urls)[:self.limit]
+        # 已采和超出年份的详情不能反复占用下一批名额。
+        complete = {r[0] for r in self.db.execute(
+            "SELECT url FROM articles WHERE source=? AND body_id IS NOT NULL", (self.source,))}
+        batch = []
+        for url in urls:
+            if url not in complete and not self.client.sismember(self.outside, url):
+                batch.append(url)
+                if len(batch) == self.limit + self.offset:
+                    break
+        return batch[self.offset:]
 
     def run(self, dynamic):
         r = httpx.get(self.robots, headers={"User-Agent": AGENT}, timeout=20)
@@ -250,12 +268,19 @@ class Job:
         time.sleep(delay)
         if dynamic and self.seeds is None:
             from dynamic import browser_links
+            try:
+                from playwright.sync_api import Error as BrowserError
+            except ImportError as exc:
+                raise RuntimeError("动态加载需要安装 playwright 和本机 Chrome") from exc
 
             def extract(html):
                 page = HtmlResponse(self.home, body=html, encoding="utf8")
                 return links(page, self.source)
 
-            found, additions = browser_links(self.home, self.pages, AGENT, self.permitted, extract, delay)
+            try:
+                found, additions = browser_links(self.home, self.pages, AGENT, self.permitted, extract, delay)
+            except BrowserError as exc:
+                raise RuntimeError(f"动态列表读取失败，已停止采集。{exc}") from exc
             self.report["pages"] = additions
             self.seeds = self.candidates(found)
             time.sleep(delay)
@@ -269,6 +294,7 @@ class Job:
         process.crawl(crawler, job=self)
         process.start()
         stats = crawler.stats.get_stats()
+        self.report["scrapy_requests"] = stats.get("downloader/request_count", 0)
         if stats.get("finish_reason") != "finished" or stats.get("log_count/ERROR"):
             raise RuntimeError("采集未正常结束，查看 Scrapy 错误信息")
 
@@ -293,13 +319,20 @@ def main():
     parser.add_argument("--db", type=Path, default=DATA / "news.sqlite")
     parser.add_argument("--pages", type=int, default=2)
     parser.add_argument("--limit", type=int, default=5)
-    parser.add_argument("--replay", type=Path)
-    parser.add_argument("--dynamic", action="store_true", help="用本机 Chrome 滚动或点击加载")
+    parser.add_argument("--offset", type=int, default=0, help="跳过指定数量的待采链接")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--replay", type=Path)
+    mode.add_argument("--url", help="只下载本站的一篇指定报道")
+    mode.add_argument("--dynamic", action="store_true", help="用本机 Chrome 滚动或点击加载")
     args = parser.parse_args()
-    if min(args.pages, args.limit) < 1 or args.db.name in {"sample.sqlite", "baseline.sqlite"}:
-        parser.error("页数和数量必须为正数，采集请使用独立工作库")
+    if min(args.pages, args.limit) < 1 or args.offset < 0:
+        parser.error("页数和数量必须为正数，偏移量不能为负数")
+    if args.db.name.lower() in {"sample.sqlite", "baseline.sqlite"}:
+        parser.error("采集请使用独立工作库")
     try:
         job = Job(args)
+    except (ValueError, KeyError, OSError) as exc:
+        parser.error(str(exc))
     except redis.RedisError:
         parser.error("Redis 无法连接，请检查本机服务和 REDIS_URL")
     start = time.monotonic()

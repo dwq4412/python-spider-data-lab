@@ -4,7 +4,7 @@ const topicNames = {};
 const trend = echarts.init($("trend"));
 const number = n => n.toLocaleString("zh-CN");
 const percent = n => n == null ? "缺样本" : (100 * n).toFixed(1) + "%";
-let filters = {}, data, page = 1, byShare = false, byWeight = false;
+let filters = {}, displayed = {}, data, page = 1, byShare = false, byWeight = false;
 let requestId = 0, articleRequest = 0;
 
 function el(tag, text = "", css = "") {
@@ -62,6 +62,7 @@ async function refresh(changes = {}, targetPage = 1, jump = false) {
       }
     }
     data = overview;
+    displayed = filters;
     syncFilters();
     $("sample").hidden = data.mode !== "sample";
     for (const key of ["total", "count", "bodies"]) $(key).textContent = number(data[key]);
@@ -73,6 +74,8 @@ async function refresh(changes = {}, targetPage = 1, jump = false) {
     if (jump) $("articles").scrollIntoView();
   } catch (err) {
     if (id === requestId) {
+      filters = displayed;
+      syncFilters();
       $("status").textContent = "无法更新 · " + err.message;
       $("status").scrollIntoView({block: "center"});
     }
@@ -162,7 +165,7 @@ function drawSummits() {
 
 function drawWords() {
   const words = byWeight ? data.keywords.tfidf : data.keywords.counts;
-  $("wordHint").textContent = byWeight ? "全库拟合，显示所选标题的平均权重。" : "按含词篇数排序，点击英文词组筛选。";
+  $("wordHint").textContent = byWeight ? "按其他条件筛选后取平均权重，点击替换词条。" : "按含词篇数排序，点击将替换当前词条。";
   $("words").replaceChildren(...words.map(k => {
     const btn = button(k.word, () => refresh({keyword: k.word}, 1, true),
                        k.word === filters.keyword ? "chosen" : "");

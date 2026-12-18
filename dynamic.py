@@ -19,6 +19,16 @@ def discover(links, more, pages):
     return list(seen), additions
 
 
+def fetch_once(route, blocked):
+    # 浏览器默认会沿重定向请求下一站。每个请求只允许当前已核准的地址。
+    response = route.fetch(max_redirects=0, timeout=20000)
+    if response.status in (403, 429):
+        blocked.append(response.status)
+    if 300 <= response.status < 400 or blocked:
+        return route.abort()
+    return route.fulfill(response=response)
+
+
 def browser_links(url, pages, agent, permitted, extract, delay):
     from playwright.sync_api import sync_playwright
 
@@ -34,14 +44,13 @@ def browser_links(url, pages, agent, permitted, extract, delay):
             if (blocked or request.method != "GET" or not permitted(request.url)
                     or request.resource_type not in {"document", "script", "xhr", "fetch"}):
                 return route.abort()
-            if request.resource_type != "script":
-                time.sleep(max(0, delay - (time.monotonic() - last)))
-                last = time.monotonic()
-            route.continue_()
+            time.sleep(max(0, delay - (time.monotonic() - last)))
+            last = time.monotonic()
+            return fetch_once(route, blocked)
 
         def more():
-            button = page.locator("button:visible, a.loadMore:visible, .load-older-posts:visible").filter(
-                has_text=re.compile(r"load (more|older)|show more", re.I)).first
+            buttons = "button:visible, a.loadMore:visible, a.btn-load-more:visible, .load-older-posts:visible"
+            button = page.locator(buttons).filter(has_text=re.compile(r"load (more|older)|show more", re.I)).first
             if button.is_visible():
                 button.click(timeout=5000)
             else:
@@ -49,8 +58,7 @@ def browser_links(url, pages, agent, permitted, extract, delay):
             page.wait_for_timeout(int((delay + 1) * 1000))
 
         page.route("**/*", guard)
-        page.on("response", lambda r: blocked.append(r.status) if r.status in (403, 429) else None)
-        page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        page.goto(url, wait_until="commit", timeout=45000)
         page.wait_for_timeout(2500)
         result = discover(lambda: extract(page.content()), more, pages)
         browser.close()

@@ -37,14 +37,15 @@ SQLite 数据库保存在本机 `var/`。同一规范网址只保存一篇文章
 
 ## 补采全文
 
-启动 Redis，在 PowerShell 中运行。工作库有旧表时优先补齐峰会报道。没有旧表时从公开栏目发现链接，若首页全是 2026 年新文，需向后翻页。
+启动 Redis，在 PowerShell 中运行。工作库有旧表时优先补齐峰会报道。没有旧表时从公开栏目发现链接，已完成和已识别为超期的链接不占下一批名额。用 `--offset 5` 可跳过前五条待采链接。
 
 ```powershell
+& $py -m collect --source reality --url https://www.climaterealityproject.org/blog/how-think-about-cop-28
 & $py -m collect --source reality --pages 2 --limit 5
 & $py -m collect --replay var/runs/实际运行编号.json
 ```
 
-可选来源有 `reality`、`dreams`、`carbonbrief`、`conservation` 和 `ccn`。每轮核查 robots.txt，规则无法读取时停止。Redis 保存任务锁和完成标记，重放沿用原候选链接，成功任务无需再次下载。运行记录见 `var/runs/`。
+可选来源有 `reality`、`dreams`、`carbonbrief`、`conservation` 和 `ccn`。指定文章须同站并使用 HTTPS。每轮核查 robots.txt，规则无法读取时停止。Redis 保存任务锁和完成标记，重放沿用原候选链接，成功任务无需再次下载。运行记录见 `var/runs/`。
 
 部分栏目使用滚动或按钮加载。可选安装 `& $py -m pip install playwright==1.66.1`，使用本机 Chrome 运行 `& $py -m collect --source dreams --dynamic --pages 3 --limit 5`。连续两次无新增即停止。网站可能改版，发现链接数与实际补齐的篇数分开记录。
 
@@ -60,7 +61,7 @@ SQLite 数据库保存在本机 `var/`。同一规范网址只保存一篇文章
 
 ## 交互页面
 
-打开 [气候报道观察室](http://127.0.0.1:8000/)。点击月份、词条或峰会单元格查看对应报道。右上角可看各站日期范围与缺月。勾选“只看离线全文”后点标题，断网也能阅读全文。可视化使用本地 [Apache ECharts 5.6.0](static/vendor/NOTICE)，许可见 [LICENSE](static/vendor/LICENSE)。
+打开 [气候报道观察室](http://127.0.0.1:8000/)。点击月份、词条或峰会单元格查看对应报道。点击关键词将替换上次搜索，其他条件保留。右上角可看各站日期范围与缺月。勾选“只看离线全文”后点标题，断网也能阅读全文。可视化使用本地 [Apache ECharts 5.6.0](static/vendor/NOTICE)，许可见 [LICENSE](static/vendor/LICENSE)。
 
 ## 观点证据
 

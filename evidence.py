@@ -45,7 +45,7 @@ def extract(db, article_id: int) -> dict:
         return {"status": "damaged"}
     article = "\n".join((row["title"], row["summary"], body)).strip()[:3000]
     model = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
-    key = (article_id, model, sha256((PROMPT + article).encode()).digest())
+    key = (article_id, model, sha256((PROMPT + article).encode() + (row["body_id"] or b"")).digest())
     db.execute("""CREATE TABLE IF NOT EXISTS evidence(
         article_id INTEGER, model TEXT, input_hash BLOB, result TEXT, status TEXT,
         PRIMARY KEY(article_id, model, input_hash))""")

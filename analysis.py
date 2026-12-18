@@ -133,7 +133,7 @@ def summarize(rows: list[dict], filters: dict) -> dict:
               for k, t in TOPICS.items()]
     return dict(count=len(selected), total=len(rows), bodies=sum(r["has_body"] for r in selected),
                 monthly=monthly, summits=summits, coverage=coverage, topics=topics,
-                keywords=keywords(selected, rows))
+                keywords=keywords(select_rows(rows, dict(filters, keyword=None)), rows))
 
 
 def main():

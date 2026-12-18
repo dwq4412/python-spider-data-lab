@@ -103,6 +103,8 @@ def main():
     parser.add_argument("--db", type=Path, default=DATA / "baseline.sqlite")
     args = parser.parse_args()
     if args.sample:
+        if not (ROOT / "examples/sample.csv").is_file():
+            parser.error("未找到本地 examples/sample.csv，请导入工作簿或使用 collect 采集")
         print(load_sample(DATA))
         return
     if not args.tasks.is_file() or not args.results.is_dir():
