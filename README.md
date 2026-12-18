@@ -53,6 +53,9 @@ redis-server --bind 127.0.0.1 --port 16379 --protected-mode yes --appendonly yes
 默认连接 `redis://127.0.0.1:16379/0`，可用 `REDIS_URL` 修改。回到 PowerShell，选择以下命令之一。采集默认写入 `var/news.sqlite`，写入其他库请显式传 `--db`。
 
 ```powershell
+# 遍历一个站的栏目并补齐历史链接，按来源逐站运行
+& $py -m collect --source reality --all
+
 # 读取两页，优先补齐历史库里的峰会报道，最多尝试五篇
 & $py -m collect --source reality --pages 2 --limit 5
 
@@ -72,6 +75,7 @@ redis-server --bind 127.0.0.1 --port 16379 --protected-mode yes --appendonly yes
 | `carbonbrief` | Carbon Brief |
 | `ccn` | Climate Change News |
 
+- `--all` 取消示例批次上限，按来源使用清单对应的栏目、分页或站点地图。只对同一网站启动一个任务。栏目结束原因见运行记录中的 `sections`，另查 `errors` 和 `short`。重复页、空列表、访问失败或网站未提供后续导航时，不能据此确认已覆盖全站。重新运行会跳过已有正文。
 - 每次先核查 robots.txt，规则无法确认时停止。指定文章须使用同站 HTTPS 地址。自动翻页需要可识别的下一页链接。动态列表连续两轮无新增时停止。
 - Redis 记录短时锁、完成标记和超期链接。已有全文及已知超期链接不占新批次的名额。如有反复失败的链接，用 `--offset 5` 跳过前五条待采链接。
 - 采集结果见 `var/runs/`。栏目发现数量、下载量、入库量分别统计。无更新时先查日期、站点响应码和页面结构。普通采集识别新闻卡片和下一页链接，短于 300 个字符的正文写入复核清单。

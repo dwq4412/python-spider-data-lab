@@ -68,6 +68,13 @@ def links(response, source):
     return list(found)
 
 
+def next_page(response):
+    href = response.css('a[rel="next"]::attr(href), .pager__item--next a::attr(href), '
+                        'a.next::attr(href), link[rel="next"]::attr(href), '
+                        '.next.page-numbers::attr(href)').get()
+    return response.urljoin(href) if href else None
+
+
 def clean_paragraphs(parts, source):
     # Common Dreams 同时提供桌面和移动端段落，其他站点在正文容器末尾附推荐区。
     result = []
@@ -105,6 +112,23 @@ def detail(response, source):
                 body=clean_paragraphs(parts, source))
 
 
+def recover_url(db, article):
+    """保护组织改版后部分链接失效。仅同日且标题唯一匹配的空记录可接续，原址留在 origins。"""
+    def simple(text):
+        return re.sub(r"[^a-z0-9]", "", text.lower())
+
+    rows = db.execute("""SELECT id, title, url FROM articles
+                         WHERE source='conservation' AND published=? AND body_id IS NULL""",
+                      (article["published"],))
+    matches = [r for r in rows if simple(r["title"]) == simple(article["title"])]
+    if len(matches) != 1 or matches[0]["url"] == article["url"]:
+        return None
+    with db:
+        cursor = db.execute("UPDATE OR IGNORE articles SET url=? WHERE id=? AND body_id IS NULL",
+                            (article["url"], matches[0]["id"]))
+    return matches[0]["url"] if cursor.rowcount else None
+
+
 def persist(db, client, key, article):
     status = save(db, article, dict(kind="live", locator=article["url"], section="详情页"))
     # 数据库事务先提交。即使 Redis 短暂断线，再次写入也不会增加文章数。
@@ -139,12 +163,9 @@ class NewsSpider(scrapy.Spider):
         before = len(self.seen)
         self.seen.update(dict.fromkeys(links(response, job.source)))
         job.report["pages"].append(len(self.seen) - before)
-        href = response.css('a[rel="next"]::attr(href), .pager__item--next a::attr(href), '
-                            'a.next::attr(href)').get()
-        if href and self.pages < job.pages and len(self.seen) > before:
-            url = response.urljoin(href)
-            if job.permitted(url):
-                return scrapy.Request(url, self.parse, errback=self.failed)
+        url = next_page(response)
+        if url and self.pages < job.pages and len(self.seen) > before and job.permitted(url):
+            return scrapy.Request(url, self.parse, errback=self.failed)
         return self.begin(job.candidates(self.seen))
 
     def begin(self, urls):
@@ -208,6 +229,10 @@ class NewsSpider(scrapy.Spider):
                 else:
                     if len(article["body"]) < 300:
                         job.report.setdefault("short", []).append(url)
+                    if job.source == "conservation":
+                        old_url = recover_url(job.db, article)
+                        if old_url:
+                            job.report.setdefault("moved", {})[old_url] = url
                     status = persist(job.db, job.client, job.done, article)
                     job.counts[status] += 1
             else:
@@ -235,6 +260,7 @@ class Job:
     def __init__(self, args):
         replay = json.loads(args.replay.read_text(encoding="utf-8")) if args.replay else None
         self.source = replay["source"] if replay else args.source
+        self.full = args.all
         self.pages, self.limit, self.offset = args.pages, args.limit, args.offset
         self.seeds = replay["candidates"] if replay else None
         if args.url:
@@ -267,7 +293,10 @@ class Job:
             ORDER BY title LIKE '%COP%' DESC, published DESC, id
         """, (self.source,))
         urls = dict.fromkeys(row[0] for row in rows)
-        urls.update(dict.fromkeys(found))
+        if getattr(self, "full", False):
+            urls = dict.fromkeys(found) | urls
+        else:
+            urls.update(dict.fromkeys(found))
         # 已采和超出年份的详情不能反复占用下一批名额。
         complete = {r[0] for r in self.db.execute(
             "SELECT url FROM articles WHERE source=? AND body_id IS NOT NULL", (self.source,))}
@@ -275,7 +304,7 @@ class Job:
         for url in urls:
             if url not in complete and not self.client.sismember(self.outside, url):
                 batch.append(url)
-                if len(batch) == self.limit + self.offset:
+                if self.limit and len(batch) == self.limit + self.offset:
                     break
         return batch[self.offset:]
 
@@ -288,6 +317,14 @@ class Job:
         delay = max(2, self.policy.crawl_delay(AGENT) or 0, 10 if self.source == "carbonbrief" else 0)
         self.report["interval"] = delay
         time.sleep(delay)
+        if self.full:
+            from catalog import discover
+
+            self.limit = None
+            found = discover(self, delay)
+            self.seeds = self.candidates(found)
+            self.report["pending"] = len(self.seeds)
+            time.sleep(delay)
         if dynamic and self.seeds is None:
             from dynamic import browser_links
             try:
@@ -343,6 +380,7 @@ def main():
     parser.add_argument("--limit", type=int, default=5)
     parser.add_argument("--offset", type=int, default=0, help="跳过指定数量的待采链接")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--all", action="store_true", help="遍历本站栏目，补齐全部可访问候选")
     mode.add_argument("--replay", type=Path)
     mode.add_argument("--url", help="只下载本站的一篇指定报道")
     mode.add_argument("--dynamic", action="store_true", help="用本机 Chrome 滚动或点击加载")
