@@ -22,6 +22,7 @@ from text_mining import inspect_text
 from stance import predict
 
 VERSION = sha256(b"".join((ROOT / f).read_bytes() for f in ("text_mining.py", "topics.json", "analysis.py", "mining.py"))).hexdigest()
+NAMES = re.compile(r"conservation international|carbon brief|common dreams|climate reality project|climate change news", re.I)
 NOISE = STOP | set("said told year years people climate change like says say time world global million billion".split())
 
 
@@ -34,8 +35,7 @@ def cluster(texts, features):
                             dtype=np.float32, sublinear_tf=True)
     try:
         # 媒体自称常重复出现，聚类前剔除站名，证据仍取自原始正文。
-        names = re.compile(r"conservation international|carbon brief|common dreams|climate reality project|climate change news", re.I)
-        matrix = model.fit_transform(names.sub(" ", t) for t in texts)
+        matrix = model.fit_transform(NAMES.sub(" ", t) for t in texts)
     except ValueError as exc:
         if "empty vocabulary" in str(exc) or "no terms remain" in str(exc):
             return [], []

@@ -97,11 +97,13 @@ def voice(line):
         actor = list(ACTORS[group].finditer(speaker))[-1]
         attribution_after_quote = verb and verb.start() > view.start() and quoted
         bridge = line[actor.end():view.start()] if not attribution_after_quote else ""
-        ambiguous = len(bridge) > 54 or re.search(
-            r"\b(countries|report|program|others|supposed|groups|campaign|agenda|opponents)\b|[;]", bridge, re.I)
+        ambiguous = re.search(r"\b(agenda|report|bill|campaign|project)\b", speaker, re.I)
+        ambiguous = ambiguous or len(bridge) > 54 or re.search(
+            r"\b(countries|report|program|others|supposed|groups|campaign|agenda|opponents|repeated|earlier|led|lobbied|warned)\b|[;]", bridge, re.I)
         # 态度必须指向紧接着的对象，不能把“支持禁止某项行动”记为“支持行动”。
-        if (0 <= subject.start() - view.end() <= 60 and not ambiguous and not UNCERTAIN.search(line)
-                and not re.search(r"\b(ban|halt|stop|against|cancel|weaken|block|cutting|end)\b|[,;]", gap, re.I)):
+        if ((not verb or verb.start() < view.start() or attribution_after_quote)
+                and 0 <= subject.start() - view.end() <= 60 and not ambiguous and not UNCERTAIN.search(line)
+                and not re.search(r"\b(ban|halt|stop|against|cancel|weaken|block|cutting|end|scrap|rolling back|roll back)\b|[,;]", gap, re.I)):
             position = positions[0]
     return group, obj, position
 

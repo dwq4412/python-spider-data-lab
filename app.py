@@ -43,6 +43,10 @@ def create_app(db_path: Path) -> FastAPI:
 
     @api.get("/", include_in_schema=False)
     def home():
+        return FileResponse(ROOT / "static/full.html")
+
+    @api.get("/titles", include_in_schema=False)
+    def titles():
         return FileResponse(ROOT / "static/index.html")
 
     def database():

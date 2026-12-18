@@ -12,7 +12,7 @@ from sklearn.model_selection import GroupShuffleSplit, GroupKFold, cross_val_sco
 from sklearn.pipeline import FeatureUnion, make_pipeline
 
 from store import read_body
-from text_mining import REPORT, SENTENCE
+from text_mining import REPORT, SENTENCE, target
 
 LABELS = ["支持或倡议", "反对或批评", "陈述或不明", "低置信待核"]
 MIN_SCORE = 0.55
@@ -143,10 +143,10 @@ def predict(texts, features, path):
     except ValueError as exc:
         return {"message": str(exc)}
     probabilities = model.predict_proba([r[3] for r in records])
-    for (i, start, end, _), p in zip(records, probabilities):
+    for (i, start, end, line), p in zip(records, probabilities):
         confidence = float(p.max())
         label = int(p.argmax()) if confidence >= MIN_SCORE else 3
-        features[i].setdefault("predictions", []).append([start, end, label, round(confidence, 3)])
+        features[i].setdefault("predictions", []).append([start, end, label, round(confidence, 3), target(line)])
     return dict(info, threshold=MIN_SCORE, labeled=len(examples))
 
 

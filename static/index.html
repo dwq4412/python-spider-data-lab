@@ -7,19 +7,20 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/vendor/echarts.min.js" defer></script>
+  <script src="/static/common.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
 <header>
   <div class="wrap nav">
-    <a href="#top" class="brand">
+    <a href="/" class="brand">
       <svg aria-hidden="true" width="34" height="34" viewBox="0 0 36 36" fill="none">
         <circle cx="18" cy="18" r="17" fill="#145b50"/>
         <path d="M4 21Q11 23 16 14T31 12M6 26Q15 27 20 19T32 18M11 30Q19 30 24 24L30 23" stroke="#dcf4dc" stroke-width="2"/>
         <circle fill="#fcc171" cx="11" cy="11" r="4"/>
       </svg>气候报道观察室
     </a>
-    <nav><a href="#top">议题全景</a><a href="#summits">峰会对照</a><a href="#articles">报道检索</a></nav>
+    <nav><a href="/">全文分析</a><a href="#top">标题概览</a><a href="#summits">峰会对照</a><a href="#articles">报道检索</a></nav>
     <button id="coverage" class="ghost">采集覆盖 ↗</button>
   </div>
 </header>
@@ -27,7 +28,7 @@
   <section class="intro">
     <div>
       <span class="eyebrow">CLIMATE NEWS　 /　 2024 — 2026</span>
-      <h1>气候报道的议题变化</h1>
+      <h1>从新闻标题看气候议题</h1>
       <p id="scope">从五个英文网站的标题追踪议题。各站采集区间有差异，详见采集覆盖。</p>
     </div>
     <div class="numbers">

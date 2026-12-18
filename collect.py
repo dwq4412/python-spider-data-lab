@@ -337,9 +337,17 @@ class Job:
                 page = HtmlResponse(self.home, body=html, encoding="utf8")
                 return links(page, self.source)
 
+            def checkpoint(urls):
+                # 仅保存可重放的网址，网络中断后可用 --replay 补采已经发现的部分。
+                path = DATA / f"{self.source}-links.json"
+                temp = path.with_suffix(".tmp")
+                temp.write_text(json.dumps(dict(source=self.source, candidates=urls)), encoding="utf8")
+                temp.replace(path)
+
             try:
                 found, additions = browser_links(self.home, None if self.full else self.pages,
-                                                 AGENT, self.permitted, extract, delay)
+                                                 AGENT, self.permitted, extract, delay,
+                                                 checkpoint if self.full else None)
             except BrowserError as exc:
                 raise RuntimeError(f"动态列表读取失败，已停止采集。{exc}") from exc
             self.report["pages"] = additions

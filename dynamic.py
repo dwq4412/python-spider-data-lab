@@ -5,7 +5,7 @@ import re
 import time
 
 
-def discover(links, more, pages, finished=lambda: False):
+def discover(links, more, pages, finished=lambda: False, checkpoint=None):
     seen = {}
     additions = []
     for step in count() if pages is None else range(pages):
@@ -14,6 +14,8 @@ def discover(links, more, pages, finished=lambda: False):
         before = len(seen)
         seen.update(dict.fromkeys(links()))
         additions.append(len(seen) - before)
+        if checkpoint and additions[-1]:
+            checkpoint(list(seen))
         # 异步列表偶尔一次滚动没有新增，连续两次才停止。
         if pages is None:
             print("栏目累计", len(seen), "新增", additions[-1], flush=True)
@@ -24,7 +26,17 @@ def discover(links, more, pages, finished=lambda: False):
 
 def fetch_once(route, blocked):
     # 浏览器默认会沿重定向请求下一站。每个请求只允许当前已核准的地址。
-    response = route.fetch(max_redirects=0, timeout=20000)
+    from playwright.sync_api import TimeoutError
+
+    for attempt in range(3):
+        try:
+            response = route.fetch(max_redirects=0, timeout=35000)
+            break
+        except TimeoutError:
+            if attempt == 2:
+                blocked.append("timeout")
+                return route.abort()
+            time.sleep(4 * (attempt + 1))
     if response.status in (403, 429):
         blocked.append(response.status)
     if 300 <= response.status < 400 or blocked:
@@ -32,7 +44,7 @@ def fetch_once(route, blocked):
     return route.fulfill(response=response)
 
 
-def browser_links(url, pages, agent, permitted, extract, delay):
+def browser_links(url, pages, agent, permitted, extract, delay, checkpoint=None):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
@@ -85,9 +97,9 @@ def browser_links(url, pages, agent, permitted, extract, delay):
         page.route("**/*", guard)
         page.goto(url, wait_until="commit", timeout=45000)
         page.wait_for_timeout(4500)
-        result = discover(current, more, pages, past_window)
+        result = discover(current, more, pages, past_window, checkpoint)
         page.unroute_all(behavior="wait")
         browser.close()
         if blocked:
-            raise RuntimeError(f"站点拒绝请求，已停止 HTTP {blocked[0]}")
+            raise RuntimeError(f"列表请求已停止，状态 {blocked[0]}")
         return result
