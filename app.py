@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import evidence
+from insights import insights
 from analysis import MONTHS, TOPICS, classify, read_rows, select_rows, summarize
 from store import DATA, ROOT, SITES, read_body
 
@@ -51,6 +52,12 @@ def create_app(db_path: Path) -> FastAPI:
             db.row_factory = sqlite3.Row
             yield db
 
+    @api.get("/api/insights")
+    def analysis_view(year: int = Query(2026, ge=2024, le=2026), page: int = Query(1, ge=1),
+                      kind: str = "all", value: str = "", target: str = "",
+                      query: dict = Depends(filters), db=Depends(database)):
+        return insights(db, query["source"], year, query["topic"], query["cop"], kind, value, target, page)
+
     @api.get("/api/overview")
     def overview(query: dict = Depends(filters), db=Depends(database)):
         return dict(mode=mode, **summarize(read_rows(db), query))
@@ -84,8 +91,9 @@ def create_app(db_path: Path) -> FastAPI:
         return evidence.cases(db)
 
     @api.post("/api/articles/{article_id}/evidence")
-    def extract(article_id: int, x_climate_action: Literal["extract"] = Header(), db=Depends(database)):
-        return evidence.extract(db, article_id)
+    def extract(article_id: int, x_climate_action: Literal["extract"] = Header(),
+                start: int | None = Query(None, ge=0), db=Depends(database)):
+        return evidence.extract(db, article_id, start)
 
     return api
 

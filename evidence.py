@@ -32,7 +32,7 @@ def cases(db):
     return result
 
 
-def extract(db, article_id: int) -> dict:
+def extract(db, article_id: int, start: int | None = None) -> dict:
     global calls
     if not enabled():
         return {"status": "disabled"}
@@ -43,7 +43,13 @@ def extract(db, article_id: int) -> dict:
         body = read_body(db, row["body_id"])
     except ValueError:
         return {"status": "damaged"}
-    article = "\n".join((row["title"], row["summary"], body)).strip()[:3000]
+    if start is None:
+        article = "\n".join((row["title"], row["summary"], body)).strip()[:3000]
+    elif start >= len(body):
+        return {"status": "missing"}
+    else:
+        # 指定原句时只发邻近片段，避免长文靠后的证据被开头截断。
+        article = body[max(0, start - 400):start + 900]
     model = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
     key = (article_id, model, sha256((PROMPT + article).encode() + (row["body_id"] or b"")).digest())
     db.execute("""CREATE TABLE IF NOT EXISTS evidence(

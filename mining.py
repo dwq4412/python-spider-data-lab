@@ -42,7 +42,10 @@ def cluster(texts, features):
     words = model.get_feature_names_out()
     bigrams = [i for i, w in enumerate(words) if " " in w]
     ids = {n: i for i, n in enumerate(bigrams)}
-    n = min(8, max(2, len(texts) // 30))
+    distinct = {hash((r.indices.tobytes(), r.data.tobytes())) for r in matrix}
+    n = min(8, len(distinct), max(2, len(texts) // 30))
+    if n < 2:
+        return [], []
     with threadpool_limits(limits=1):
         km = KMeans(n_clusters=n, n_init=8, random_state=42)
         distances = km.fit_transform(matrix)
