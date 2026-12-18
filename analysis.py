@@ -63,6 +63,7 @@ def select_rows(rows: list[dict], filters: dict) -> list[dict]:
     topic, exact, keyword = (filters.get(k) for k in ("topic", "exact", "keyword"))
     return [r for r in rows
             if (not source or r["source"] == source)
+            and (not filters.get("offline") or r["has_body"])
             and (not month or r["published"][:7] == month)
             and (not cop or cop in r["cops"])
             and (not topic or topic in r["topics"])

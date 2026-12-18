@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>气候报道观察室 · 2023—2025</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/vendor/echarts.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <a href="#top" class="brand">
+      <svg aria-hidden="true" width="34" height="34" viewBox="0 0 36 36" fill="none">
+        <circle cx="18" cy="18" r="17" fill="#145b50"/>
+        <path d="M4 21Q11 23 16 14T31 12M6 26Q15 27 20 19T32 18M11 30Q19 30 24 24L30 23" stroke="#dcf4dc" stroke-width="2"/>
+        <circle fill="#fcc171" cx="11" cy="11" r="4"/>
+      </svg>气候报道观察室
+    </a>
+    <nav><a href="#top">议题全景</a><a href="#summits">峰会对照</a><a href="#articles">报道检索</a></nav>
+    <button id="coverage" class="ghost">采集覆盖 ↗</button>
+  </div>
+</header>
+<main class="wrap" id="top">
+  <section class="intro">
+    <div>
+      <span class="eyebrow">CLIMATE NEWS　 /　 2023 — 2025</span>
+      <h1>气候报道的三年变迁</h1>
+      <p id="scope">从五个英文网站的标题追踪议题。各站采集区间有差异，详见采集覆盖。</p>
+    </div>
+    <div class="numbers">
+      <div>全部报道<strong id="total">—</strong></div>
+      <div>符合筛选<strong id="count">—</strong></div>
+      <div>其中可离线读<strong id="bodies">—</strong></div>
+    </div>
+  </section>
+  <div id="sample" hidden>演示样本，仅供体验</div>
+  <section class="panel filters" aria-label="筛选条件">
+    <label>来源<select id="source"><option value="">所有网站</option></select></label>
+    <label>月份<select id="month"><option value="">全部月份</option></select></label>
+    <label>峰会<select id="cop"><option value="">全部报道</option><option value="28">COP28</option><option value="29">COP29</option><option value="30">COP30</option></select></label>
+    <label>议题<select id="topic"><option value="">全部议题</option><option value=":finance">精确词 · finance</option><option value=":fossil">精确词 · fossil fuel(s)</option></select></label>
+    <label class="check"><input type="checkbox" id="offline">只看离线全文</label>
+    <button class="ghost" id="reset">重置筛选</button>
+  </section>
+  <div id="status" role="status"></div>
+  <section class="grid">
+    <article class="panel">
+      <div class="heading"><h2>每月报道趋势</h2><div class="switch" id="units"><button class="active">篇数</button><button>占比</button></div></div>
+      <p>点击月份筛选报道，断点表示该月缺少样本。</p>
+      <div id="trend" role="img" aria-label="各月报道篇数或占比"></div>
+    </article>
+    <article class="panel">
+      <div class="heading"><h2>议题分布</h2><span class="note">按标题归类</span></div>
+      <p>按命中篇数排序，同篇可涉及多个议题。</p>
+      <div id="topics" class="bars"></div>
+    </article>
+    <article class="panel" id="summits">
+      <div class="heading"><h2>峰会对照</h2><span class="note">按标题中的大会编号分组</span></div>
+      <p>同一届峰会里，资金与化石燃料各有多少篇报道提及？</p>
+      <div id="matrix"></div>
+      <p class="fine">分母为该来源和月份下提到该届的标题数，含会前和会后。点击格子查看明细。精确词与议题词表分开计算。</p>
+      <div id="case"></div>
+    </article>
+    <article class="panel">
+      <div class="heading"><h2>标题关键词</h2><div class="switch" id="rank"><button class="active">篇数</button><button>TF-IDF</button></div></div>
+      <p id="wordHint">按含词篇数排序，点击英文词组筛选。</p>
+      <div class="tags" id="words"></div>
+    </article>
+  </section>
+  <section class="panel" id="articles">
+    <div class="heading"><h2>报道检索 <small id="resultCount"></small></h2>
+      <form id="search"><input type="search" id="keyword" aria-label="标题词条" placeholder="英文单词或双词组" maxlength="80"><button>检索</button></form>
+    </div>
+    <p id="conditions"></p>
+    <div id="list"></div>
+    <div class="pages"><button id="prev" class="ghost">上一页</button><span id="page"></span><button id="next" class="ghost">下一页</button></div>
+  </section>
+  <footer>统计对象为收录的英文新闻标题。网站报道与受访者观点不能代表公众意见。<a href="#top">回到顶部 ↑</a></footer>
+</main>
+<dialog id="drawer"><button id="close" aria-label="关闭">×</button><div id="detail"></div></dialog>
+</body>
+</html>

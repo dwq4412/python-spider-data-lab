@@ -57,3 +57,7 @@ SQLite 数据库保存在本机 `var/`。同一规范网址只保存一篇文章
 ## 查询服务
 
 `& $py -m uvicorn app:app --host 127.0.0.1 --port 8000` 启动后，可打开 [接口文档](http://127.0.0.1:8000/docs) 或 [COP29 资金报道示例](http://127.0.0.1:8000/api/articles?source=ccn&cop=29&exact=finance)。按 Ctrl+C 停止。默认使用 `var/news.sqlite`，可用 `NEWS_DB` 指定数据库路径。
+
+## 交互页面
+
+打开 [气候报道观察室](http://127.0.0.1:8000/)。点击月份、词条或峰会单元格查看对应报道。右上角可看各站日期范围与缺月。勾选“只看离线全文”后点标题，断网也能阅读全文。可视化使用本地 [Apache ECharts 5.6.0](static/vendor/NOTICE)，许可见 [LICENSE](static/vendor/LICENSE)。

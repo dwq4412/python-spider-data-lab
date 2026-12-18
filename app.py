@@ -8,19 +8,22 @@ from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
 from analysis import MONTHS, TOPICS, classify, read_rows, select_rows, summarize
-from store import DATA, SITES, read_body
+from store import DATA, ROOT, SITES, read_body
 
 
 def filters(source: str = "", month: str = "", cop: int | None = None,
             topic: str = "", exact: Literal["finance", "fossil"] | None = None,
-            keyword: str = Query("", max_length=80)):
+            keyword: str = Query("", max_length=80), offline: bool = False):
     if ((source and source not in SITES) or (month and month not in MONTHS)
             or cop not in (None, 28, 29, 30) or (topic and topic not in TOPICS)
             or (topic and exact)):
         raise HTTPException(422, "请核对来源、月份、峰会或议题条件")
     return dict(source=source, month=month, cop=cop, topic=topic,
-                exact=exact, keyword=keyword.lower().strip())
+                exact=exact, keyword=keyword.lower().strip(), offline=offline)
 
 
 def default_db():
@@ -33,6 +36,12 @@ def default_db():
 def create_app(db_path: Path) -> FastAPI:
     api = FastAPI(title="气候报道观察室")
     mode = {"sample.sqlite": "sample", "baseline.sqlite": "baseline"}.get(db_path.name, "live")
+
+    api.mount("/static", StaticFiles(directory=ROOT / "static"))
+
+    @api.get("/", include_in_schema=False)
+    def home():
+        return FileResponse(ROOT / "static/index.html")
 
     def database():
         if not db_path.is_file():
