@@ -195,6 +195,59 @@ function openDetail() {
   return box;
 }
 
+let examples = [];
+
+function viewpoint(item, title) {
+  const section = el("section");
+  section.append(el("h3", title), el("p", item.speaker + " · " + item.target),
+    el("b", item.stance), el("blockquote", item.quote));
+  return section;
+}
+
+async function loadCases() {
+  examples = await get("/api/cases");
+  if (!examples.length) return;
+  $("case").replaceChildren(button("COP29 资金争议 · 从草案到最终目标　→", () => {
+    ++articleRequest;
+    const box = openDetail();
+    box.append(el("div", "COP29　/　案例解读", "byline"),
+      el("h2", "同一场谈判，两份资金方案"),
+      el("p", "按报道日期排序。发言者的态度针对当时的方案，不代表媒体或公众的立场。"));
+    for (const item of examples) {
+      box.append(viewpoint(item, item.date + "　" + item.stage),
+        el("p", item.matched ? "已核对本地摘要" : "引文来自存档摘要，当前库缺少对应文本"),
+        button(sourceNames[item.source] + " · 查看报道 ↗", () => showArticle(item.id), "ghost"));
+    }
+    const link = el("a", "联合国气候变化框架公约秘书处 · 会议结果 ↗");
+    link.href = "https://unfccc.int/news/cop29-un-climate-conference-agrees-to-triple-finance-to-developing-countries-protecting-lives-and";
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    box.append(el("h3", "目标的时间与单位"),
+      el("p", "正式目标为到 2035 年每年向发展中国家提供至少 3000 亿美元。这里的数字是年度目标，不是已支付的总额。"), link);
+  }));
+}
+
+function offerAI(box, id) {
+  const messages = {
+    disabled: "未启用模型", limit: "本次服务已用完 5 次调用额度", error: "接口异常，请核读原文",
+    unverified: "未找到可验证的逐字引文", damaged: "正文损坏", missing: "未找到报道"
+  };
+  const area = el("section");
+  const run = button("用 DeepSeek 提取观点", async () => {
+    run.disabled = true;
+    try {
+      const result = await get("/api/articles/" + id + "/evidence", {},
+        {method: "POST", headers: {"X-Climate-Action": "extract"}});
+      if (result.status === "matched") {
+        area.replaceChildren(viewpoint(result, "模型提取 · " + result.model + (result.cached ? " · 缓存" : "")),
+          el("p", "仅核实引文存在，发言者与态度仍需人工复核。"));
+      } else area.replaceChildren(el("p", messages[result.status]));
+    } catch (err) { area.replaceChildren(el("p", err.message)); }
+  });
+  area.append(run, el("p", "点击将发送最多 3000 字符的公开新闻文本至 DeepSeek，可能产生费用。"));
+  box.append(area);
+}
+
 async function showArticle(id) {
   const version = ++articleRequest;
   const box = openDetail();
@@ -214,6 +267,9 @@ async function showArticle(id) {
     sources.append(el("summary", "查看出处（" + r.origins.length + "）"));
     for (const item of r.origins) sources.append(el("div", item.locator));
     box.append(sources);
+    const annotation = examples.find(c => c.id === id);
+    if (annotation) box.append(viewpoint(annotation, "案例解读 · " + annotation.stage));
+    if (r.ai) offerAI(box, id);
     if (r.body) box.append(el("h3", "离线全文"), el("div", r.body, "text"));
     else box.append(el("p", r.warning || "尚无离线全文，可联网打开网站原文。"));
   } catch (err) {
@@ -262,4 +318,4 @@ trend.getZr().on("click", e => {
   }
 });
 window.addEventListener("resize", () => { trend.resize(); if (data) drawTrend(); });
-refresh();
+refresh().then(loadCases).catch(() => { $("case").textContent = "案例暂不可用"; });

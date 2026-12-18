@@ -6,11 +6,12 @@ from contextlib import closing
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+import evidence
 from analysis import MONTHS, TOPICS, classify, read_rows, select_rows, summarize
 from store import DATA, ROOT, SITES, read_body
 
@@ -75,7 +76,16 @@ def create_app(db_path: Path) -> FastAPI:
         item["topics"] = classify(item["title"])["topics"]
         item["origins"] = [dict(r) for r in db.execute(
             "SELECT kind, section, locator, raw_url FROM origins WHERE article_id=?", (article_id,))]
+        item["ai"] = evidence.enabled()
         return item
+
+    @api.get("/api/cases")
+    def cases(db=Depends(database)):
+        return evidence.cases(db)
+
+    @api.post("/api/articles/{article_id}/evidence")
+    def extract(article_id: int, x_climate_action: Literal["extract"] = Header(), db=Depends(database)):
+        return evidence.extract(db, article_id)
 
     return api
 
