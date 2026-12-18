@@ -13,9 +13,9 @@ from store import SITES
 
 # 对应工作簿中 24 个有网址的 Carbon Brief 栏目，保留改版后的路径。
 CARBON = """coal emissions nuclear oil-and-gas renewables technology
-food-and-farming nature-policy plants-and-forests wildlife
-china-policy eu-policy international-policy rest-of-world-policy uk-policy un-climate-talks us-policy
-climate-modelling extreme-weather ice ipcc oceans people temperature""".split()
+food-farming nature-policy plants-and-forests wildlife
+china-policy eu-policy international-policy national-policy uk-policy un-climate-talks us-policy
+climate-modelling extreme-weather ice ipcc ocean people global-temperature""".split()
 
 
 def sections(source):
@@ -99,10 +99,12 @@ def discover(job, delay):
                 return HtmlResponse(url, body=res.content, encoding="utf8")
             raise httpx.HTTPError("重定向过多")
 
-        for path in sections(job.source):
+        paths = ["/topics/" + s for s in job.section] if job.section else sections(job.source)
+        for path in paths:
             urls, status = walk(job.source, root + path, get)
             log.append(status)
             found.update(dict.fromkeys(urls))
+            job.checkpoint(list(found))
             print(path, len(urls), status["stop"], flush=True)
     job.report["discovered"] = len(found)
     return list(found)

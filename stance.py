@@ -1,6 +1,7 @@
 """面向新闻引语的探索性分类。标注和模型输出留在本机，验证按原文分组。"""
 
 import csv
+from collections import Counter
 import re
 from hashlib import sha256
 
@@ -30,14 +31,24 @@ def fingerprint(text):
 
 # 先验语言特征与正文词向量并用。是否采用这些特征，只用训练折的宏平均 F1 选择。
 CUES = {
-    "倡议": r"\b(must|need to|needs to|should|urg\w*|call\w* for|demand\w*|recommend\w*)\b",
-    "赞同": r"\b(approv\w*|prais\w*|welcome\w*|applaud\w*|victory|support\w*|hope\w*|endorse\w*|benefit\w*|essential|indispensable|we can|important)\b",
-    "批评": r"\b(oppos\w*|denounc\w*|condemn\w*|rejec\w*|critici\w*|outrag\w*|disgrace\w*|reckless|weak\w*|irresponsible|abuse|betray\w*|failure|wrong|bad|shame\w*|cynical|inadequate|unacceptable)\b",
-    "行为后果": r"\b(destroy\w*|destruct\w*|threat\w*|undermin\w*|attack\w*|harm\w*|pollut\w*|dangerous|disaster\w*|devastat\w*|fail\w*)\b",
-    "否定": r"\b(no|not|never|cannot|instead|against)\b|n['’]t\b",
-    "陈述": r"\b(according|data|analysis|study|studies|research\w*|scientist\w*|could|may|might|percent|results?|report)\b|\d+%",
+    "倡议": (r"must|needs? to|have to|should|urg\w*|call\w* (?:for|on)|demand\w*|recommend\w*|"
+           r"implor\w*|entreat\w*|we need|we ask|let us|time to|time for|required to|we cannot afford"),
+    "赞同": (r"approv\w*|prais\w*|welcome\w*|applaud\w*|victory|support\w*|hope\w*|endorse\w*|"
+           r"benefit\w*|essential|indispensable|we can|important|commend\w*|hail\w*|in favour|"
+           r"key to|crucial|critical that|solution|breakthrough|milestone|celebrat\w*"),
+    "批评": (r"oppos\w*|denounc\w*|condemn\w*|rejec\w*|critici\w*|outrag\w*|disgrace\w*|"
+           r"reckless|weak\w*|irresponsible|abuse|betray\w*|fail\w*|wrong|bad\w*|shame\w*|"
+           r"cynical|inadequate|unacceptable|blast\w*|stupid\w*|absurd|stymi\w*|deceiv\w*|"
+           r"mislead\w*|lie[sd]?|lying|refus\w*|gut(?:s|ted|ting)?|distort\w*|sabotag\w*|"
+           r"reckon\w*|unrealistic|short of|too little|too small|too late|misinformation|"
+           r"hypocr\w*|greenwash\w*|dishonest|profiteer\w*|insufficient|disappoint\w*|appall\w*"),
+    "行为后果": (r"destroy\w*|destruct\w*|threat\w*|undermin\w*|attack\w*|harm\w*|pollut\w*|"
+             r"dangerous|disaster\w*|devastat\w*|endanger\w*|jeopard\w*|exacerbat\w*|roll\w* back"),
+    "否定": r"no|not|never|cannot|instead|against|\w+n['’]t",
+    "陈述": (r"according|data|analysis|study|studies|research\w*|scientist\w*|could|may|might|"
+           r"percent|results?|report|scenario|estimate\w*|known as|described as|findings?|shows?"),
 }
-PATTERNS = {k: re.compile(v, re.I) for k, v in CUES.items()}
+PATTERNS = {k: re.compile(r"\b(?:" + v + r")\b", re.I) for k, v in CUES.items()}
 
 
 def cues(text):
@@ -52,7 +63,7 @@ def classifier(extra=False):
     return make_pipeline(features, LogisticRegression(C=5, class_weight="balanced", max_iter=600, random_state=42))
 
 
-def validate(data):
+def validate(data, sizes=None):
     groups, lines, y = map(np.asarray, zip(*data))
     split = GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=42)
     train, test = next(split.split(lines, y, groups))
@@ -66,8 +77,10 @@ def validate(data):
     pred = trained.predict(lines[test])
     baseline = np.full(len(test), np.bincount(y[train]).argmax())
     actual = y[test]
+    held = set(groups[test])
     summary = dict(
-        cv=scores, extra=extra, train=len(train), test=len(test), articles=len(set(groups[test])),
+        cv=scores, extra=extra, train=len(train), test=len(test),
+        articles=sum(sizes[g] for g in held) if sizes else len(held),
         overlap=len(set(groups[test]) & set(groups[train])),
         matrix=confusion_matrix(actual, pred, labels=[0, 1, 2]).tolist(),
         accuracy=float(accuracy_score(actual, pred)), baseline=float(accuracy_score(actual, baseline)),
@@ -121,25 +134,39 @@ def labels(path):
         return {r["hash"]: int(r["label"]) for r in csv.DictReader(f) if r["label"] in ("0", "1", "2")}
 
 
+def training_samples(records, annotations):
+    """共享标注句的报道必须在同一侧。以组内最小句子哈希命名，避免采集顺序改变划分。"""
+    parent, lines, first = {}, {}, {}
+
+    def root(key):
+        while parent[key] != key:
+            key = parent[key]
+        return key
+
+    for doc, _, _, line in records:
+        key = fingerprint(line)
+        if key not in annotations:
+            continue
+        lines.setdefault(key, line)
+        parent.setdefault(key, key)
+        a, b = root(key), root(first.setdefault(doc, key))
+        parent[max(a, b)] = min(a, b)
+    sizes = Counter(root(key) for key in first.values())
+    samples = [(root(k), lines[k], annotations[k]) for k in sorted(lines)]
+    return samples, sizes
+
+
 def predict(texts, features, path):
     annotations = labels(path)
     if not annotations:
         return {}
-    examples, seen, records = [], set(), []
-    for i, text in enumerate(texts):
-        for start, end in candidates(text):
-            line = text[start:end]
-            key = fingerprint(line)
-            if key in annotations and key not in seen:
-                seen.add(key)
-                examples.append((i, line, annotations[key]))
-            records.append((i, start, end, line))
-    examples.sort(key=lambda x: fingerprint(x[1]))
-    if len(set(g for g, _, _ in examples)) < 12 or min(np.bincount(
+    records = [(i, a, b, text[a:b]) for i, text in enumerate(texts) for a, b in candidates(text)]
+    examples, sizes = training_samples(records, annotations)
+    if len(sizes) < 12 or min(np.bincount(
             [y for _, _, y in examples], minlength=3)) < 4:
         return {"message": "需要至少 12 篇不同文章，每类至少 4 个标注。"}
     try:
-        model, info = validate(examples)
+        model, info = validate(examples, sizes)
     except ValueError as exc:
         return {"message": str(exc)}
     probabilities = model.predict_proba([r[3] for r in records])

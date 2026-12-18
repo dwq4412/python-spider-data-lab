@@ -79,6 +79,14 @@ async function showArticle(id, evidence) {
     const sources = el("details");
     sources.append(el("summary", "查看出处（" + r.origins.length + "）"));
     for (const item of r.origins) sources.append(el("div", item.locator));
+    for (const other of r.conflicts || []) {
+      sources.append(el("p", "另一记录　" + other.published + " · " + other.title));
+      if (other.published < "2024-01-01") {
+        box.append(el("p", "网页首发于 " + other.published + "，此处保留原表标题和离线阅读副本，正文未纳入趋势分析。"));
+      } else if (other.published !== r.published) {
+        box.append(el("p", "其他出处日期为 " + other.published + "，统计沿用首次收录的 " + r.published + "。"));
+      }
+    }
     box.append(sources);
     const annotation = examples.find(c => c.id === id);
     if (annotation) box.append(viewpoint(annotation, "案例解读 · " + annotation.stage));

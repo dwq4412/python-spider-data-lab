@@ -5,6 +5,7 @@ import json
 import os
 import re
 import zlib
+from collections import Counter
 from contextlib import closing
 from datetime import datetime
 from functools import lru_cache
@@ -24,6 +25,23 @@ from stance import predict
 VERSION = sha256(b"".join((ROOT / f).read_bytes() for f in ("text_mining.py", "topics.json", "analysis.py", "mining.py"))).hexdigest()
 NAMES = re.compile(r"conservation international|carbon brief|common dreams|climate reality project|climate change news", re.I)
 NOISE = STOP | set("said told year years people climate change like says say time world global million billion".split())
+
+
+def title_key(text):
+    return re.sub(r"[^a-z0-9]", "", text.lower())
+
+
+def analysis_text(text, titles):
+    # 过滤中间的订阅栏时保留字符数，证据仍可在压缩原文中按位置查找。
+    text = re.split(r"\n\n(?:[^\n]*Want to read more stories like this\?|"
+                    r"(?:Further reading:?|Article information|related)\n)", text, flags=re.I)[0]
+    text = re.sub(r"(?im)^(?:free (?:weekly|fortnightly) newsletter|join today . and connect with our community)$",
+                  lambda m: " " * len(m[0]), text)
+    # 有些站点不带 related 标记，仅在文尾逐行列出本站其他文章标题。
+    parts = text.rstrip().split("\n\n")
+    while len(parts) > 1 and len(parts[-1]) >= 25 and title_key(parts[-1]) in titles:
+        parts.pop()
+    return "\n\n".join(parts)
 
 
 def cluster(texts, features):
@@ -82,23 +100,28 @@ def build(db, labels_path=None):
         CREATE TABLE IF NOT EXISTS index_info (id INTEGER PRIMARY KEY, payload BLOB);
     """)
     previous = dict(db.execute("SELECT digest, payload FROM features WHERE version=?", (VERSION,)))
+    titles = {title_key(r[0]) for r in db.execute("SELECT title FROM articles")}
     texts, features, keys = [], [], []
     damaged = computed = valid = 0
-    counts = db.execute("SELECT body_id, count(*) FROM articles WHERE body_id IS NOT NULL GROUP BY body_id").fetchall()
-    for digest, copies in counts:
+    # 网页首发过早时只提供阅读。相同正文可能另有合格的文章，按文章编号排除。
+    excluded = {r[0] for r in db.execute("SELECT article_id FROM conflicts WHERE published < '2024-01-01'")}
+    rows = db.execute("SELECT id, body_id FROM articles WHERE body_id IS NOT NULL ORDER BY body_id")
+    counts = Counter(digest for key, digest in rows if key not in excluded)
+    for digest, copies in counts.items():
         try:
             text = read_body(db, digest)
         except ValueError:
             damaged += copies
             continue
-        # 去掉文末订阅、引文目录和推荐区，保留阅读页完整内容和原始偏移。
-        text = re.split(r"\n\n(?:[^\n]*Want to read more stories like this\?|Further reading:?\n|Article information\n)", text)[0]
-        if digest in previous:
-            data = unpack(previous[digest])
-            item = {key: data[key] for key in ("topics", "frames", "voices")}
+        text = analysis_text(text, titles)
+        cached = unpack(previous[digest]) if digest in previous else {}
+        # 新标题可能让文尾的推荐区可以识别，此时要重算该篇。
+        if cached.get("length") == len(text):
+            item = {key: cached[key] for key in ("topics", "frames", "voices")}
         else:
             item = inspect_text(text)
             computed += 1
+        item['length'] = len(text)
         texts.append(text)
         features.append(item)
         keys.append(digest)
@@ -107,7 +130,7 @@ def build(db, labels_path=None):
     groups, vocabulary = cluster(texts, features)
     metrics = predict(texts, features, labels_path) if labels_path else {}
     meta = dict(model=metrics, updated=datetime.now().isoformat(timespec="seconds"), valid=valid, unique=len(keys),
-                damaged=damaged, computed=computed, clusters=groups, vocabulary=vocabulary)
+                damaged=damaged, excluded=sorted(excluded), computed=computed, clusters=groups, vocabulary=vocabulary)
     records = [(key, VERSION, pack(item)) for key, item in zip(keys, features)]
     # 文本分析完成后一次替换，读者不会看到新聚类配上旧词表。
     with db:
@@ -130,7 +153,8 @@ def read_index(db):
         rows = db.execute("""SELECT a.id, a.source, a.title, a.published, f.payload
                              FROM articles a JOIN features f ON a.body_id=f.digest
                              ORDER BY a.published DESC, a.id""")
-        docs = [dict(id=i, source=s, title=t, published=p, **unpack(blob)) for i, s, t, p, blob in rows]
+        docs = [dict(id=i, source=s, title=t, published=p, **unpack(blob)) for i, s, t, p, blob in rows
+                if i not in meta.get("excluded", ())]
     return docs, meta
 
 

@@ -109,6 +109,7 @@ def save(db: sqlite3.Connection, article: dict, origin: dict) -> str:
         else:
             key = old["id"]
             status = "unchanged"
+            day = article.get("page_date", day)
             if (day, title) != (old["published"], old["title"]):
                 db.execute("INSERT OR IGNORE INTO conflicts VALUES(?,?,?,?)", (key, locator, day, title))
             if (summary and not old["summary"]) or digest != old["body_id"]:

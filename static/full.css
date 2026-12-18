@@ -69,3 +69,6 @@ mark {background:#fff1c7;color:#314137}
   .nav .ghost {padding:6px 10px}
   nav {gap:6px}
 }
+#panels form {margin-top:14px}
+#panels form input {max-width:none;flex:1;min-width:0}
+#panels .tags button {white-space:normal}

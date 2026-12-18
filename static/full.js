@@ -31,6 +31,8 @@ async function refresh(changes = {}, jump = false) {
       query.set(key, $(key).value);
     }
   }
+  const terms = changes.terms ?? state?.query.get("terms");
+  if (view === "discovery" && terms) query.set("terms", terms);
   const {kind = "all", value = "", page = 1, name = "入选正文"} = changes;
   $("status").textContent = "";
   try {
@@ -62,7 +64,7 @@ function render() {
   $("indexed").textContent = number(c.indexed);
   $("count").textContent = number(data.count);
   $("stamp").textContent = c.updated ? "上次分析 " + c.updated.replace("T", " ") + "　·　" +
-    number(c.bodies) + " 篇有正文，" + (c.bodies - c.indexed) + " 篇未纳入" : "全文分析尚未运行";
+    number(c.total - c.bodies) + " 篇缺正文，" + (c.bodies - c.indexed) + " 篇正文未入索引" : "全文分析尚未运行";
   if (!c.indexed) $("status").textContent = "暂无全文索引。补采后请运行 python -m mining，标题可在上方单独检索。";
   else if (!data.count) $("status").textContent = "本年筛选范围没有已分析正文，请切换年份或来源。";
   for (const b of $("tabs").children) b.setAttribute("aria-pressed", b.dataset.view === state.view);
@@ -70,7 +72,7 @@ function render() {
   $("target").replaceChildren(new Option("所有对象", ""), ...data.voices.targets.map(x => new Option(x, x)));
   $("target").value = state.query.get("target") || "";
   $("targetHelp").textContent = state.view === "model"
-    ? "限定对象时只保留规则识别到该对象的候选句。分类模型独立预测表达倾向。"
+    ? "限定对象时保留句中提到该对象的候选句。模型只预测整句表达，不能推断对该对象的支持率。"
     : "仅改变发言分析。对象确定后，按同一行动比较不同群体。";
   const compare = $("comparison");
   compare.hidden = state.view === "model";
@@ -179,7 +181,46 @@ function themes() {
   }
 }
 
+function checkTerms() {
+  const box = panel("合并词形复查", "输入英文词组，用逗号分隔不同写法。任意一个命中即计一篇，忽略大小写，空格也匹配连字符。", "wide");
+  const form = el("form");
+  const input = el("input");
+  input.type = "search";
+  input.id = "terms";
+  input.maxLength = 160;
+  input.setAttribute("aria-label", "待复查的英文词组");
+  input.value = state.query.get("terms") || "data center, data centers, data centre, data centres";
+  const run = el("button", "复查全文");
+  form.append(input, run);
+  form.onsubmit = e => {
+    e.preventDefault();
+    run.disabled = true;
+    refresh({terms: input.value.trim()}).finally(() => { run.disabled = false; });
+  };
+  box.append(form);
+  const result = data.terms;
+  if (!result) return;
+  const buttons = el("div", "", "tags");
+  for (const [key, label, total] of [["before", (year()-1) + " 年同期", data.before],
+    ["after", year() + " 年同期", data.after], ["current", year() + " 年全部", data.count]]) {
+    if (!total) continue;
+    const value = result[key];
+    const b = button(label + "　" + value + "/" + total + " 篇 · " + percent(value/total),
+      () => pick("terms", key, label + " · 合并词形"));
+    b.disabled = !value;
+    buttons.append(b);
+  }
+  box.append(buttons);
+  if (data.pairs) {
+    const sites = result.sites;
+    const items = data.sources.filter(s => sites.before[s.key] || sites.after[s.key]);
+    box.append(el("p", "同期命中篇数　" + (items.map(s => s.name + " " +
+      (sites.before[s.key] || 0) + " → " + (sites.after[s.key] || 0)).join("　") || "无匹配")));
+  }
+}
+
 function discovery() {
+  checkTerms();
   const groups = panel("全文相似的报道", "全库 TF-IDF 与 K-Means 分组。按本年篇数排序，点击后最接近组中心的报道排在前面。");
   if (!data.clusters.length) groups.append(el("p", "样本或有效词汇不足。", "finding"));
   for (const group of data.clusters) {
@@ -264,6 +305,10 @@ function model() {
   box.firstChild.append(units);
   if (byArticle) box.append(el("p", "按引述句统计时，长文影响更大。按文章平均时，先算各篇批评句占比，再对有候选句的报道取平均。", "finding"));
   timeline(box, m.months, m.labels);
+  const annual = m.months.filter(r => r.key.startsWith(year()));
+  const totals = m.labels.map((_, i) => sum(annual.map(r => r.counts[i])));
+  box.append(el("p", year() + " 年共 " + number(sum(totals)) + " 句　·　" +
+    m.labels.map((name,i) => name + " " + number(totals[i])).join("　")));
   const validation = panel("留出验证", "全库初标 " + m.labeled + " 句，按文章分组，训练 " + m.train +
     " 句，验证 " + m.articles + " 篇 " + m.test + " 句。验证按最高分类分数统计。");
   validation.firstChild.append(el("span", "探索性结果", "flag"));
@@ -274,7 +319,7 @@ function model() {
   validation.append(el("p", "混淆矩阵　行是初标，列是模型预测。"));
   const names = ["倡议", "批评", "陈述"];
   table(validation, ["初标 ↓", ...names], m.matrix.map((row, i) => [names[i], ...row]));
-  validation.append(el("p", "初标未经独立双人复核。图中预测来自用全部标注重训的模型，不能据此估算公众态度。", "fine"));
+  validation.append(el("p", "批评表达容易漏判。初标未经双人复核，曲线来自全部标注重训的模型，只能用于挑选原句。", "fine"));
   const changes = panel("批评表达的变化", "对比连续两段各三个月的批评句占比，分母含待核。每月均须有数据，每段至少 10 句，排除未结束月份。列出绝对变化最大的三组，选择末月核对样本。", "wide");
   const windows = m.months.map((row,i) => ({...row, i})).filter(r => r.delta != null)
     .sort((a,b) => Math.abs(b.delta) - Math.abs(a.delta)).slice(0,3);
@@ -299,8 +344,9 @@ function evidenceList() {
   const unit = ["voices","model"].includes(kind) ? " 条" : " 篇";
   $("selection").textContent = name + "　" + number(count) + unit;
   const labels = [kind === "sources" ? sourceNames[value] : field("source"),
-    ["months","model"].includes(kind) ? value.slice(0,7) : year(), field("topic"), field("cop")];
+    ["months","model"].includes(kind) ? value.slice(0,7) : kind === "terms" && value === "before" ? year()-1 : year(), field("topic"), field("cop")];
   if (["voices","model"].includes(kind)) labels.push(field("target"));
+  if (kind === "terms") labels.push(state.query.get("terms"));
   $("context").textContent = labels.join("　/　") + "　·　点击报道查看离线全文及出处";
   $("list").replaceChildren();
   if (kind === "model" && count) {
@@ -339,10 +385,13 @@ $("coverage").onclick = () => {
   const c = data.coverage, box = openDetail();
   box.append(el("h2", "全文覆盖与比较范围"),
     el("p", "全库 " + c.total + " 篇，已存正文 " + c.bodies + " 篇，索引 " + c.indexed + " 篇。按相同内容合并计算后有 " +
-      c.unique + " 份，校验异常 " + c.damaged + " 篇。补采后运行 python -m mining 更新索引。"),
+      c.unique + " 份，首发早于研究期仅供阅读 " + c.excluded + " 篇，校验异常 " + c.damaged + " 篇。补采后运行 python -m mining 更新索引。"),
     el("p", year() + " 年各站正文覆盖，保留峰会限制。缺月仅表示本库没有样本，已有样本也可能漏采。"));
   for (const s of data.sources) {
-    box.append(el("h3", s.name + "　" + s.total + " 篇"), el("p", s.missing.length ? "缺月　" + s.missing.join("、") : "每月均有样本"));
+    const site = c.sites[s.key] || {total: 0, bodies: 0};
+    box.append(el("h3", s.name),
+      el("p", "三年已存正文 " + site.bodies + " / " + site.total + " 篇，缺 " + (site.total - site.bodies) + " 篇。"),
+      el("p", year() + " 年入选 " + s.total + " 篇　" + (s.missing.length ? "缺月 " + s.missing.join("、") : "每月均有样本")));
   }
   const link = el("a", "查看标题检索与全库来源 →");
   link.href = "/titles";
@@ -357,7 +406,7 @@ for (const b of $("tabs").children) b.onclick = () => refresh({view: b.dataset.v
 $("reset").onclick = () => {
   for (const key of controls) $(key).selectedIndex = 0;
   shareMode = false;
-  refresh();
+  refresh({terms: ""});
 };
 $("clear").onclick = () => pick("all", "", "入选正文");
 $("prev").onclick = () => pick(state.kind, state.value, state.name, state.page-1);

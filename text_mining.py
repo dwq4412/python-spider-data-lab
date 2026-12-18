@@ -46,7 +46,16 @@ FRAME_PATTERNS = patterns({key: value[1] for key, value in FRAMES.items()})
 ACTORS, OBJECTS, VIEWS = map(patterns, (GROUPS, ACTIONS, STANCES))
 REPORT = re.compile(r"\b(said|says?|told|warned|argued|stated|urged|added|called for|wrote|insisted|claimed)\b", re.I)
 UNCERTAIN = re.compile(r"\b(not|never|no|without|may|might|could|would|should|if|denied|unless)\b|n['’]t\b", re.I)
-SENTENCE = re.compile(r'\S.*?(?:[.!?][”"]?(?=\s|$)|(?=\n|$))')
+INDIRECT = re.compile(
+    r"\b(countries|report|program|others|supposed|groups|campaign|agenda|opponents|repeated|earlier|"
+    r"led|lobbied|warned|needs? to|must|gutted|cut|removed|slashed|ended|there is)\b|[;:]", re.I)
+REVERSED = re.compile(
+    r"\b(ban|halt|pause|stop|against|cancel|weaken|block|cutting|end|scrap|rolling back|roll back|among)\b|[,;]", re.I)
+# 常见缩写里的句点不截断后面的谓语或说话人，直接匹配原始字符串以保留位置。
+SENTENCE = re.compile(
+    r'\S.*?(?:(?:[!?]|(?<!\b[A-Z]\.[A-Z])(?<!\bDr)(?<!\bMr)(?<!\bMs)(?<!\bSen)(?<!\bRep)\.)'
+    r'[”"]?(?=\s|$)|(?=\n|$))'
+)
 
 
 def match_keys(rules, text):
@@ -97,13 +106,15 @@ def voice(line):
         actor = list(ACTORS[group].finditer(speaker))[-1]
         attribution_after_quote = verb and verb.start() > view.start() and quoted
         bridge = line[actor.end():view.start()] if not attribution_after_quote else ""
-        ambiguous = re.search(r"\b(agenda|report|bill|campaign|project)\b", speaker, re.I)
-        ambiguous = ambiguous or len(bridge) > 54 or re.search(
-            r"\b(countries|report|program|others|supposed|groups|campaign|agenda|opponents|repeated|earlier|led|lobbied|warned)\b|[;]", bridge, re.I)
-        # 态度必须指向紧接着的对象，不能把“支持禁止某项行动”记为“支持行动”。
-        if ((not verb or verb.start() < view.start() or attribution_after_quote)
-                and 0 <= subject.start() - view.end() <= 60 and not ambiguous and not UNCERTAIN.search(line)
-                and not re.search(r"\b(ban|halt|stop|against|cancel|weaken|block|cutting|end|scrap|rolling back|roll back)\b|[,;]", gap, re.I)):
+        # 排除被动归属、对第三方的要求，以及对“暂停某行动”的支持。
+        ambiguous = (
+            len(bridge) > 54 or UNCERTAIN.search(line) or "?" in line
+            or re.search(r"\b(agenda|report|bill|campaign|project)\b", speaker, re.I)
+            or INDIRECT.search(bridge) or REVERSED.search(gap)
+            or re.match(r"\s+by\b", line[view.end():], re.I)
+        )
+        if (not ambiguous and 0 <= subject.start() - view.end() <= 60
+                and (not verb or verb.start() < view.start() or attribution_after_quote)):
             position = positions[0]
     return group, obj, position
 

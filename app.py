@@ -59,8 +59,9 @@ def create_app(db_path: Path) -> FastAPI:
     @api.get("/api/insights")
     def analysis_view(year: int = Query(2026, ge=2024, le=2026), page: int = Query(1, ge=1),
                       kind: str = "all", value: str = "", target: str = "",
+                      terms: str = Query("", max_length=160, pattern=r"^[a-zA-Z0-9 ,'-]*$"),
                       query: dict = Depends(filters), db=Depends(database)):
-        return insights(db, query["source"], year, query["topic"], query["cop"], kind, value, target, page)
+        return insights(db, query["source"], year, query["topic"], query["cop"], kind, value, target, page, terms)
 
     @api.get("/api/overview")
     def overview(query: dict = Depends(filters), db=Depends(database)):
@@ -87,6 +88,8 @@ def create_app(db_path: Path) -> FastAPI:
         item["topics"] = classify(item["title"])["topics"]
         item["origins"] = [dict(r) for r in db.execute(
             "SELECT kind, section, locator, raw_url FROM origins WHERE article_id=?", (article_id,))]
+        item["conflicts"] = [dict(r) for r in db.execute(
+            "SELECT locator, published, title FROM conflicts WHERE article_id=?", (article_id,))]
         item["ai"] = evidence.enabled()
         return item
 

@@ -21,6 +21,7 @@ from scrapy.http import HtmlResponse
 from store import DATA, SITES, canonical, connect, in_window, save
 
 AGENT = "ClimateCourseProject/1.0"
+INTERACTIVE = "https://interactive.carbonbrief.org/"
 # 清单中的一些旧路径已改版，采用实际的栏目页，避免跳到同名旧新闻。
 SECTIONS = {
     "reality": ("/climate-101/blog", ("/blog/", "/article/", "/story/"), ".field--name-field-copy"),
@@ -35,6 +36,13 @@ def rules(status, text):
     if status == 200 and re.search(r"(?im)^user-agent\s*:", text):
         return Protego.parse(text)
     return None
+
+
+def interactive_policy(status, text):
+    # RFC 9309 §2.3.1.3。该独立专题域明确返回 404 时没有规则文件，403、429 和网络错误仍停止。
+    if status == 404:
+        return Protego.parse("User-agent: *\nAllow: /")
+    return rules(status, text)
 
 
 def allowed(url, source, policy):
@@ -79,10 +87,10 @@ def clean_paragraphs(parts, source):
     # Common Dreams 同时提供桌面和移动端段落，其他站点在正文容器末尾附推荐区。
     result = []
     for part in parts:
-        text = " ".join(part.split())
+        text = " ".join(re.sub(r"&nbsp;?", " ", part).split())
         if (source, text) in {("carbonbrief", "Related"), ("conservation", "Recent posts:")}:
             break
-        if not text or re.match(r"^(subscribe to|donate now|sign up for)", text, re.I):
+        if not text or re.match(r"^(published under a cc license|subscribe to|donate now|sign up for)", text, re.I):
             continue
         if source == "dreams" and (text in result or text.endswith("›")):
             continue
@@ -105,11 +113,39 @@ def detail(response, source):
                 break
             except ValueError:
                 continue
-    blocks = response.css(SECTIONS[source][2])
-    parts = blocks.css("p, li, h2, h3").xpath("normalize-space(.)").getall()
+    if response.url.startswith(INTERACTIVE):
+        # 专题的段落可能分散在多个 article 中，按 DOM 顺序取一次。
+        parts = response.xpath(
+            "//body//*[self::p or self::h2 or self::h3 or self::h4 or self::li[not(.//p)]]"
+            "[not(ancestor::nav or ancestor::footer or ancestor::script)]"
+        ).xpath("normalize-space(.)").getall()
+        if not day:
+            for label in parts[:8]:
+                try:
+                    day = datetime.strptime(label, "%d %B %Y").date().isoformat()
+                    break
+                except ValueError:
+                    continue
+    else:
+        blocks = response.css(SECTIONS[source][2])
+        parts = blocks.css("p, li, h2, h3").xpath("normalize-space(.)").getall()
     summary = response.css('meta[name="description"]::attr(content)').get("")
     return dict(url=response.url, title=title, published=day[:10], summary=summary,
                 body=clean_paragraphs(parts, source))
+
+
+def archive_date(db, article):
+    """旧表网址和标题完全相同，但网页首发早于研究期。保留离线副本及真实首发日期。"""
+    try:
+        published = datetime.strptime(article["published"], "%Y-%m-%d")
+    except ValueError:
+        return False
+    row = db.execute("SELECT published FROM articles WHERE url=? AND title=?",
+                     (article["url"], article["title"])).fetchone()
+    if published.year >= 2024 or not row:
+        return False
+    article["page_date"], article["published"] = article["published"], row[0]
+    return True
 
 
 def recover_url(db, article):
@@ -130,7 +166,7 @@ def recover_url(db, article):
 
 
 def persist(db, client, key, article):
-    status = save(db, article, dict(kind="live", locator=article["url"], section="详情页"))
+    status = save(db, article, dict(kind="live", locator=article.get("resolved", article["url"]), section="详情页"))
     # 数据库事务先提交。即使 Redis 短暂断线，再次写入也不会增加文章数。
     client.sadd(key, canonical(article["url"]))
     return status
@@ -207,11 +243,13 @@ class NewsSpider(scrapy.Spider):
         url, hops = response.meta["original"], response.meta["hops"]
         if response.status in (301, 302, 303, 307, 308) and hops < 3:
             target = response.urljoin(response.headers.get("Location", b"").decode("latin1"))
-            if target != response.url and job.permitted(target):
+            if target != response.url and job.follow(target):
                 return self.request(target, url, hops + 1)
         try:
             if response.status == 200:
                 article = detail(response, job.source)
+                if response.url.startswith(INTERACTIVE):
+                    article["resolved"] = response.url
                 article["url"] = url
                 job.counts["downloaded"] += 1
                 if not article["published"]:
@@ -221,12 +259,14 @@ class NewsSpider(scrapy.Spider):
                         job.counts["date_from_index"] += 1
                 if not article["published"]:
                     job.error(url, "缺日期")
-                elif not in_window(article["published"]):
+                elif not in_window(article["published"]) and not archive_date(job.db, article):
                     job.client.sadd(job.outside, url)
                     job.counts["outside"] += 1
                 elif not article["title"] or not article["body"]:
                     job.error(url, "标题或正文为空")
                 else:
+                    if "page_date" in article:
+                        job.report.setdefault("reading_only", []).append(url)
                     if len(article["body"]) < 300:
                         job.report.setdefault("short", []).append(url)
                     if job.source == "conservation":
@@ -261,6 +301,7 @@ class Job:
         replay = json.loads(args.replay.read_text(encoding="utf-8")) if args.replay else None
         self.source = replay["source"] if replay else args.source
         self.full = args.all
+        self.section = args.section
         self.pages, self.limit, self.offset = args.pages, args.limit, args.offset
         self.seeds = replay["candidates"] if replay else None
         if args.url:
@@ -281,6 +322,19 @@ class Job:
 
     def permitted(self, url):
         return allowed(url, self.source, self.policy)
+
+    def follow(self, url):
+        if self.source != "carbonbrief" or not url.startswith(INTERACTIVE):
+            return self.permitted(url)
+        if "interactive_status" not in self.report:
+            try:
+                res = httpx.get(INTERACTIVE + "robots.txt", headers={"User-Agent": AGENT}, timeout=20)
+                self.report["interactive_status"] = res.status_code
+                self.interactive = interactive_policy(res.status_code, res.text)
+            except httpx.HTTPError:
+                self.report["interactive_status"] = "网络异常"
+                self.interactive = None
+        return bool(self.interactive and self.interactive.can_fetch(url, AGENT))
 
     def error(self, url, reason):
         self.counts["failed"] += 1
@@ -308,6 +362,13 @@ class Job:
                     break
         return batch[self.offset:]
 
+    def checkpoint(self, urls):
+        # 仅保存可重放的网址，网络中断后可用 --replay 补采已经发现的部分。
+        path = DATA / f"{self.source}-links.json"
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(dict(source=self.source, candidates=urls)), encoding="utf8")
+        temp.replace(path)
+
     def run(self, dynamic):
         r = httpx.get(self.robots, headers={"User-Agent": AGENT}, timeout=20)
         self.policy = rules(r.status_code, r.text)
@@ -325,6 +386,8 @@ class Job:
             found = discover(self, delay)
             self.seeds = self.candidates(found)
             self.report["pending"] = len(self.seeds)
+            self.checkpoint(self.seeds)
+            print("去重后待下载", len(self.seeds), flush=True)
             time.sleep(delay)
         if dynamic or (self.full and self.source == "dreams"):
             from dynamic import browser_links
@@ -337,17 +400,10 @@ class Job:
                 page = HtmlResponse(self.home, body=html, encoding="utf8")
                 return links(page, self.source)
 
-            def checkpoint(urls):
-                # 仅保存可重放的网址，网络中断后可用 --replay 补采已经发现的部分。
-                path = DATA / f"{self.source}-links.json"
-                temp = path.with_suffix(".tmp")
-                temp.write_text(json.dumps(dict(source=self.source, candidates=urls)), encoding="utf8")
-                temp.replace(path)
-
             try:
                 found, additions = browser_links(self.home, None if self.full else self.pages,
                                                  AGENT, self.permitted, extract, delay,
-                                                 checkpoint if self.full else None)
+                                                 self.checkpoint if self.full else None)
             except BrowserError as exc:
                 raise RuntimeError(f"动态列表读取失败，已停止采集。{exc}") from exc
             self.report["pages"] = additions
@@ -388,6 +444,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", choices=SITES, default="reality")
     parser.add_argument("--db", type=Path, default=DATA / "news.sqlite")
+    parser.add_argument("--section", nargs="+", help="仅重查指定的 Carbon Brief 专题并补齐缺失正文")
     parser.add_argument("--pages", type=int, default=2)
     parser.add_argument("--limit", type=int, default=5)
     parser.add_argument("--offset", type=int, default=0, help="跳过指定数量的待采链接")
@@ -397,6 +454,10 @@ def main():
     mode.add_argument("--url", help="只下载本站的一篇指定报道")
     mode.add_argument("--dynamic", action="store_true", help="用本机 Chrome 滚动或点击加载")
     args = parser.parse_args()
+    if args.section:
+        from catalog import CARBON
+        if not args.all or args.source != "carbonbrief" or not set(args.section) <= set(CARBON):
+            parser.error("--section 仅适用于 --source carbonbrief --all 和清单中有效的专题名")
     if min(args.pages, args.limit) < 1 or args.offset < 0:
         parser.error("页数和数量必须为正数，偏移量不能为负数")
     if args.db.name.lower() in {"sample.sqlite", "baseline.sqlite"}:

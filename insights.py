@@ -106,11 +106,39 @@ def snippet(db, row, span, phrase=None):
                 suffix=body[end:end+100])
 
 
-def insights(db, source="", year=2026, topic="", cop=None, kind="all", value="", target="", page=1):
+def term_matches(db, periods, terms):
+    """按用户输入的字面词组复查拼写差异。每份正文只取第一处证据。"""
+    words = [re.escape(k.strip()).replace(r"\ ", "[ -]+") for k in terms.split(",") if k.strip()]
+    if not words:
+        return {k: [] for k in periods}
+    pattern = re.compile(r"\b(?:" + "|".join(words) + r")\b", re.I)
+    ids = dict(db.execute("SELECT id, body_id FROM articles"))
+    spans = {}
+    results = {}
+    for key, rows in periods.items():
+        results[key] = []
+        for row in rows:
+            digest = ids[row["id"]]
+            if digest not in spans:
+                try:
+                    text = read_body(db, digest)[:row.get("length")]
+                except ValueError:
+                    continue
+                match = pattern.search(text)
+                spans[digest] = match.span() if match else None
+            if spans[digest]:
+                results[key].append((row, spans[digest], None))
+    return results
+
+
+def insights(db, source="", year=2026, topic="", cop=None, kind="all", value="", target="", page=1, terms=""):
     docs, meta = read_index(db)
-    counts = db.execute("SELECT count(*), count(body_id) FROM articles").fetchone()
-    coverage = dict(total=counts[0], bodies=counts[1], indexed=len(docs), updated=meta.get("updated"),
-                    unique=meta.get("unique", 0), damaged=meta.get("damaged", 0))
+    counts = db.execute("SELECT source, count(*), count(body_id) FROM articles GROUP BY source")
+    sites = {source: dict(total=n, bodies=b) for source, n, b in counts}
+    coverage = dict(sites=sites, total=sum(s["total"] for s in sites.values()),
+                    bodies=sum(s["bodies"] for s in sites.values()), indexed=len(docs), updated=meta.get("updated"),
+                    unique=meta.get("unique", 0), excluded=len(meta.get("excluded", ())),
+                    damaged=meta.get("damaged", 0))
     rows = [d for d in docs if not cop or cop in cop_ids(d["title"])]
     scope = [d for d in rows if not source or d["source"] == source]
     focus = [d for d in scope if not topic or topic in d["topics"]]
@@ -168,6 +196,15 @@ def insights(db, source="", year=2026, topic="", cop=None, kind="all", value="",
     if kind == "phrases" and any(p["key"] == value for p in result["phrases"]):
         phrase = meta["vocabulary"][int(value)]
         selected = [(d, None, None) for d in after if int(value) in d.get("pairs", [])]
+    if terms:
+        periods = dict(before=before, after=after, current=current)
+        matches = term_matches(db, periods, terms)
+        result["terms"] = {key: len(items) for key, items in matches.items()}
+        result["terms"]["sites"] = {key: Counter(d["source"] for d, _, _ in items)
+                                    for key, items in matches.items()}
+        if kind == "terms" and value in matches:
+            selected = matches[value]
+
     result["clusters"] = []
     for group in meta.get("clusters", []):
         members = sorted((d for d in current if d.get("cluster") == group["id"]), key=lambda d: d["distance"])
