@@ -1,20 +1,23 @@
 """动态列表只负责发现链接，详情仍由 Scrapy 限速下载。"""
 
+from itertools import count
 import re
 import time
 
 
-def discover(links, more, pages):
+def discover(links, more, pages, finished=lambda: False):
     seen = {}
     additions = []
-    for step in range(pages):
+    for step in count() if pages is None else range(pages):
         if step:
             more()
         before = len(seen)
         seen.update(dict.fromkeys(links()))
         additions.append(len(seen) - before)
         # 异步列表偶尔一次滚动没有新增，连续两次才停止。
-        if additions[-2:] == [0, 0]:
+        if pages is None:
+            print("栏目累计", len(seen), "新增", additions[-1], flush=True)
+        if additions[-2:] == [0, 0] or finished():
             break
     return list(seen), additions
 
@@ -48,19 +51,42 @@ def browser_links(url, pages, agent, permitted, extract, delay):
             last = time.monotonic()
             return fetch_once(route, blocked)
 
+        def current():
+            if pages is not None:
+                return extract(page.content())
+            # 长列表仅取气候栏目标题，避免每次向 Python 传输不断增长的整页 HTML。
+            return page.locator(".infinite_posts_main a.widget__headline-text").evaluate_all(
+                "items => items.map(a => a.href).filter(u => u.startsWith('https://www.commondreams.org/news/'))")
+
+        def past_window():
+            if pages is not None:
+                return False
+            tail = page.locator(".infinite_posts_main .widget__body").evaluate_all(
+                "items => items.slice(-8).map(x => x.textContent.slice(0, 700))")
+            dates = [re.search(r"[A-Z][a-z]{2,8} \d{1,2}, (20\d\d)", line) for line in tail]
+            return len(dates) >= 5 and all(m and int(m[1]) < 2024 for m in dates)
+
         def more():
-            buttons = "button:visible, a.loadMore:visible, a.btn-load-more:visible, .load-older-posts:visible"
-            button = page.locator(buttons).filter(has_text=re.compile(r"load (more|older)|show more", re.I)).first
+            buttons = ("button:visible, a.loadMore:visible, a.btn-load-more:visible, "
+                       ".load-older-posts:visible, .button-load-more:visible")
+            before = len(current())
+            button = page.locator(buttons).filter(has_text=re.compile(r"load (more|older)|show more|see more", re.I)).first
             if button.is_visible():
                 button.click(timeout=5000)
             else:
                 page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-            page.wait_for_timeout(int((delay + 1) * 1000))
+            # 首屏脚本加载较慢。等到真正出现新文章再判断本轮是否有新增。
+            deadline = time.monotonic() + (max(18, 3 * delay) if delay >= 1 else 1)
+            while time.monotonic() < deadline and not blocked:
+                page.wait_for_timeout(650)
+                if len(current()) > before:
+                    break
 
         page.route("**/*", guard)
         page.goto(url, wait_until="commit", timeout=45000)
-        page.wait_for_timeout(2500)
-        result = discover(lambda: extract(page.content()), more, pages)
+        page.wait_for_timeout(4500)
+        result = discover(current, more, pages, past_window)
+        page.unroute_all(behavior="wait")
         browser.close()
         if blocked:
             raise RuntimeError(f"站点拒绝请求，已停止 HTTP {blocked[0]}")

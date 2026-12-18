@@ -44,7 +44,7 @@ $py = ".\.venv\Scripts\python.exe"
 
 ## 联网补采
 
-仅此功能需要 Redis。可按 [Redis 安装文档](https://redis.io/docs/latest/operate/oss_and_stack/install/) 准备本机服务。在 WSL 中打开单独的终端，并在项目专用数据目录运行以下命令。已启动兼容服务时，可跳过这步。
+仅此功能需要 Redis。Common Dreams 的全量遍历还需要本机 Chrome 以及 `& $py -m pip install playwright==1.66.1`。可按 [Redis 安装文档](https://redis.io/docs/latest/operate/oss_and_stack/install/) 准备本机服务。在 WSL 中打开单独的终端，并在项目专用数据目录运行以下命令。已启动兼容服务时，可跳过这步。
 
 ```sh
 redis-server --bind 127.0.0.1 --port 16379 --protected-mode yes --appendonly yes
@@ -59,7 +59,7 @@ redis-server --bind 127.0.0.1 --port 16379 --protected-mode yes --appendonly yes
 # 读取两页，优先补齐历史库里的峰会报道，最多尝试五篇
 & $py -m collect --source reality --pages 2 --limit 5
 
-# 使用已安装的 Chrome 处理滚动和“加载更多”，仅动态模式需要 Playwright
+# 使用已安装的 Chrome 处理滚动和“加载更多”，动态模式及 dreams 全栏目遍历需要 Playwright
 & $py -m pip install playwright==1.66.1
 & $py -m collect --source dreams --dynamic --pages 3 --limit 5
 
@@ -99,3 +99,5 @@ redis-server --bind 127.0.0.1 --port 16379 --protected-mode yes --appendonly yes
 ## 正文里的观点线索
 
 正文分析保留六类主题和风险、应对、进展、障碍四种叙事的命中句位置。提及某种风险不能直接视为记者的个人态度。引语和转述按主体类别、行动对象和表态方向区分，存在否定、多个对象或归属不明确时优先留待核查。规则命中是阅读线索，请结合前后文判断。
+
+在补采后运行 `& $py -m mining`，按清洗文本的摘要值和分析版本复用已经计算的标签，重新拟合全库 TF-IDF 与 K-Means。相同文本只参与一次聚类，文章数按不同网址计。索引仅保存短标签、短语编号、分组和证据位置。按分组代表性阅读文章时，请留意分组会随新增样本变化。

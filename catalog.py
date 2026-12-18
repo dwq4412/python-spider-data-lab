@@ -71,8 +71,6 @@ def walk(source, url, get):
             stats["stop"] = "列表重复" if urls else "未发现文章"
             break
         url = next_page(page)
-        if source == "dreams" and not url:
-            url = stats["url"] + "?page=" + str(len(pages) + 1)
         if not url:
             stats["stop"] = "未发现下一页"
     return list(seen), stats

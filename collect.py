@@ -54,7 +54,7 @@ def links(response, source):
     selector = {
         "conservation": 'a[href*="/news/"]',
         "carbonbrief": "a.g-card__link",
-        "dreams": ".load-more-content-wrapper a.widget__headline-text",
+        "dreams": ".infinite_posts_main a.widget__headline-text",
     }.get(source, "h2 a, h3 a, a.h2__link")
     found = {}
     for href in response.css(selector).xpath("@href").getall():
@@ -318,14 +318,15 @@ class Job:
         self.report["interval"] = delay
         time.sleep(delay)
         if self.full:
+            self.limit = None
+        if self.full and self.source != "dreams":
             from catalog import discover
 
-            self.limit = None
             found = discover(self, delay)
             self.seeds = self.candidates(found)
             self.report["pending"] = len(self.seeds)
             time.sleep(delay)
-        if dynamic and self.seeds is None:
+        if dynamic or (self.full and self.source == "dreams"):
             from dynamic import browser_links
             try:
                 from playwright.sync_api import Error as BrowserError
@@ -337,10 +338,13 @@ class Job:
                 return links(page, self.source)
 
             try:
-                found, additions = browser_links(self.home, self.pages, AGENT, self.permitted, extract, delay)
+                found, additions = browser_links(self.home, None if self.full else self.pages,
+                                                 AGENT, self.permitted, extract, delay)
             except BrowserError as exc:
                 raise RuntimeError(f"动态列表读取失败，已停止采集。{exc}") from exc
             self.report["pages"] = additions
+            self.report["discovered"] = len(found)
+            self.report["stop"] = "连续两次无新增" if additions[-2:] == [0, 0] else "早于研究期" if self.full else "轮数上限"
             self.seeds = self.candidates(found)
             time.sleep(delay)
         process = CrawlerProcess(dict(
