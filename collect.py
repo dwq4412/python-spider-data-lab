@@ -23,7 +23,7 @@ from store import DATA, SITES, canonical, connect, in_window, save
 AGENT = "ClimateCourseProject/1.0"
 # 清单中的一些旧路径已改版，采用实际的栏目页，避免跳到同名旧新闻。
 SECTIONS = {
-    "reality": ("/climate-101/blog", "/blog/", ".field--name-field-copy"),
+    "reality": ("/climate-101/blog", ("/blog/", "/article/", "/story/"), ".field--name-field-copy"),
     "dreams": ("/climate", "/news/", ".body-description"),
     "conservation": ("/news", "/news/", "main .rich-text.prose"),
     "carbonbrief": ("/topics/un-climate-talks", "/", ".site-main__content"),
@@ -51,13 +51,19 @@ def seed_url(url, source):
 
 
 def links(response, source):
-    selector = 'a[href*="/news/"]' if source == "conservation" else "h2 a, h3 a, a.h2__link"
+    selector = {
+        "conservation": 'a[href*="/news/"]',
+        "carbonbrief": "a.g-card__link",
+        "dreams": ".load-more-content-wrapper a.widget__headline-text",
+    }.get(source, "h2 a, h3 a, a.h2__link")
     found = {}
     for href in response.css(selector).xpath("@href").getall():
         url = response.urljoin(href)
         parts = urlsplit(url)
         if (parts.netloc == SITES[source][1] and parts.path.startswith(SECTIONS[source][1])
                 and not parts.path.startswith(("/topics/", "/author/"))):
+            if source == "carbonbrief":
+                url = url.rstrip("/") + "/"  # 旧表保留末尾斜线，详情请求按新站格式发送。
             found[canonical(url)] = None
     return list(found)
 
@@ -85,6 +91,13 @@ def detail(response, source):
     if not day:
         match = re.search(r'"datePublished"\s*:\s*"(\d{4}-\d\d-\d\d)', response.text)
         day = match[1] if match else ""
+    if not day and source == "conservation":
+        for label in response.css("main p::text").getall()[:10]:
+            try:
+                day = datetime.strptime(label.strip(), "%B %d, %Y").date().isoformat()
+                break
+            except ValueError:
+                continue
     blocks = response.css(SECTIONS[source][2])
     parts = blocks.css("p, li, h2, h3").xpath("normalize-space(.)").getall()
     summary = response.css('meta[name="description"]::attr(content)').get("")
@@ -157,7 +170,12 @@ class NewsSpider(scrapy.Spider):
                 job.counts["busy"] += 1
                 continue
             self.lock = lock
-            return self.request(url, url, 0)
+            target = url.rstrip("/") if job.source == "carbonbrief" else url
+            if not job.permitted(target):
+                self.release()
+                job.error(target, "规则限制")
+                continue
+            return self.request(target, url, 0)
 
     def request(self, url, original, hops):
         return scrapy.Request(url, self.parse_detail, errback=self.failed,
@@ -185,15 +203,19 @@ class NewsSpider(scrapy.Spider):
                 elif not in_window(article["published"]):
                     job.client.sadd(job.outside, url)
                     job.counts["outside"] += 1
-                elif not article["title"] or len(article["body"]) < 300:
-                    job.error(url, "标题为空或正文不足 300 字符")
+                elif not article["title"] or not article["body"]:
+                    job.error(url, "标题或正文为空")
                 else:
+                    if len(article["body"]) < 300:
+                        job.report.setdefault("short", []).append(url)
                     status = persist(job.db, job.client, job.done, article)
                     job.counts[status] += 1
             else:
                 job.error(url, response.status)
         finally:
             self.release()
+        if job.counts["downloaded"] and job.counts["downloaded"] % 20 == 0:
+            print(job.source, dict(job.counts), flush=True)
         if response.status not in (403, 429):
             return self.next_article()
 
@@ -225,7 +247,7 @@ class Job:
         self.client.ping()
         self.prefix = "climate:" + sha256(str(args.db.resolve()).encode()).hexdigest()[:16] + ":"
         self.done = self.prefix + "done"
-        self.outside = self.prefix + "outside"
+        self.outside = self.prefix + "outside:2024-2026"
         self.db = connect(args.db)
         self.counts = Counter()
         self.report = dict(source=self.source, started=datetime.now().isoformat(timespec="seconds"),

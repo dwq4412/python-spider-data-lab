@@ -12,7 +12,7 @@ from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 
 from store import DATA, ROOT, SITES, connect
 
-MONTHS = [f"{y}-{m:02}" for y in range(2023, 2026) for m in range(1, 13)]
+MONTHS = [f"{y}-{m:02}" for y in range(2024, 2027) for m in range(1, 13)]
 TOPICS = json.loads((ROOT / "topics.json").read_text(encoding="utf-8"))
 PATTERNS = {
     key: re.compile(r"\b(?:" + "|".join(re.escape(t).replace(r"\ ", r"[ -]+")
@@ -25,8 +25,8 @@ STOP = ENGLISH_STOP_WORDS | {"cop", "says", "new", "news", "bulletin", "day", "j
 
 
 def cop_ids(title: str) -> set[int]:
-    # 兼容 Cop28 和 COP 28，同时排除 COP280 及 scope 等词。
-    return {int(x) for x in re.findall(r"\bCOP\s*(28|29|30)\b", title, re.I)}
+    # 兼容 Cop29 和 COP 29，同时排除 COP290 及 scope 等词。
+    return {int(x) for x in re.findall(r"\bCOP\s*(29|30|31)\b", title, re.I)}
 
 
 def share(hits: int, total: int) -> float | None:
@@ -110,7 +110,7 @@ def summarize(rows: list[dict], filters: dict) -> dict:
     hits = Counter(r["published"][:7] for r in select_rows(scope, dict(filters, month=None)))
     monthly = [dict(month=m, **metric(hits[m], totals[m])) for m in MONTHS]
     summits = []
-    for cop in (28, 29, 30):
+    for cop in (29, 30, 31):
         base = select_rows(scope, dict(month=filters.get("month"), cop=cop))
         matched = select_rows(base, dict(filters, cop=cop))
         cells = {key: len(select_rows(base, dict(filters, cop=cop, topic=None, exact=key)))

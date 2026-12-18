@@ -20,7 +20,7 @@ def filters(source: str = "", month: str = "", cop: int | None = None,
             topic: str = "", exact: Literal["finance", "fossil"] | None = None,
             keyword: str = Query("", max_length=80), offline: bool = False):
     if ((source and source not in SITES) or (month and month not in MONTHS)
-            or cop not in (None, 28, 29, 30) or (topic and topic not in TOPICS)
+            or cop not in (None, 29, 30, 31) or (topic and topic not in TOPICS)
             or (topic and exact)):
         raise HTTPException(422, "请核对来源、月份、峰会或议题条件")
     return dict(source=source, month=month, cop=cop, topic=topic,

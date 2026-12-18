@@ -91,6 +91,8 @@ def load_sample(directory: Path) -> Path:
     path = directory / "sample.sqlite"
     with closing(connect(path)) as db, (ROOT / "examples/sample.csv").open(encoding="utf-8") as fh:
         for i, article in enumerate(csv.DictReader(fh), 2):
+            if not in_window(article["published"]):
+                continue
             save(db, article, dict(kind="sample", locator=f"sample.csv:{i}", section="演示"))
     return path
 

@@ -63,7 +63,7 @@ def in_window(value: object) -> str | None:
         day = value if isinstance(value, date) else date.fromisoformat(str(value))
     except ValueError:
         return None
-    return day.isoformat() if 2023 <= day.year <= 2025 else None
+    return day.isoformat() if date(2024, 1, 1) <= day <= min(date.today(), date(2026, 12, 31)) else None
 
 
 def read_body(db: sqlite3.Connection, digest: bytes | None) -> str:

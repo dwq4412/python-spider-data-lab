@@ -60,7 +60,7 @@ input[type=checkbox] {accent-color:var(--green);width:16px;height:16px}
 .tags button,.pill {background:#eff5f0;color:var(--green);font-size:14px;border-radius:6px;padding:7px 10px;overflow-wrap:anywhere}
 .tags button.chosen {background:var(--green);color:white}
 .tags button span {margin-left:9px;opacity:.8;font-size:12px}
-#matrix {margin:16px 0;display:grid;gap:5px;grid-template-columns:1.1fr repeat(3,1fr);align-items:stretch;font-size:13px}
+#matrix {margin:16px 0;display:grid;gap:5px;grid-template-columns:1.1fr repeat(3,minmax(0,1fr));align-items:stretch;font-size:13px}
 #matrix > * {display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:7px 3px}
 #matrix > :nth-child(4n+1) {align-items:start;text-align:left}
 #matrix button {color:#17473b;background:#eff5ef;border-radius:6px}
