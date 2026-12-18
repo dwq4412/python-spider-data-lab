@@ -10,3 +10,8 @@ __pycache__/
 .superpowers/
 .idea/
 .vscode/
+tests/
+docs/
+*.md
+!README.md
+examples/
