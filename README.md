@@ -20,3 +20,7 @@ redis-server --bind 127.0.0.1 --port 16379 --protected-mode yes --appendonly yes
 ```
 
 连接地址默认是 `redis://127.0.0.1:16379/0`，可用环境变量 `REDIS_URL` 修改。
+
+## 数据库
+
+SQLite 数据库保存在本机 `var/`。同一规范网址只保存一篇文章，原链接、栏目和行号分别保留。补采只填空字段，长正文直接写入 TEXT。
