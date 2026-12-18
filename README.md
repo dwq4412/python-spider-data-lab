@@ -47,3 +47,9 @@ SQLite 数据库保存在本机 `var/`。同一规范网址只保存一篇文章
 可选来源有 `reality`、`dreams`、`carbonbrief`、`conservation` 和 `ccn`。每轮核查 robots.txt，规则无法读取时停止。Redis 保存任务锁和完成标记，重放沿用原候选链接，成功任务无需再次下载。运行记录见 `var/runs/`。
 
 部分栏目使用滚动或按钮加载。可选安装 `& $py -m pip install playwright==1.66.1`，使用本机 Chrome 运行 `& $py -m collect --source dreams --dynamic --pages 3 --limit 5`。连续两次无新增即停止。网站可能改版，发现链接数与实际补齐的篇数分开记录。
+
+## 标题分析
+
+`& $py -m analysis --db var/baseline.sqlite --check` 按来源输出大会编号、标题总数、finance 和 fossil fuel(s) 命中篇数，完整结果写入同目录下的 `analysis.json`。
+
+标题按词边界匹配。一个词在同篇文章出现多次只计一篇。月趋势以所选来源当月全部标题为分母，峰会对照按标题中的大会编号分组，包含会前与会后。六类主题词组见 `topics.json`，同篇可命中多个主题。TF-IDF 以全库拟合，按筛选组内的平均权重排序。

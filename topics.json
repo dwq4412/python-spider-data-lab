@@ -1,0 +1,20 @@
+{
+  "energy": {
+    "name": "能源转型", "terms": ["fossil fuel", "fossil fuels", "renewables", "renewable energy", "clean energy", "energy transition", "coal", "oil", "gas", "solar", "wind power", "electric vehicles"]
+  },
+  "finance": {
+    "name": "气候资金", "terms": ["climate finance", "climate funding", "loss and damage fund", "adaptation fund", "climate fund", "climate funds", "green climate fund", "finance goal", "finance deal", "finance target", "climate debt", "climate aid"]
+  },
+  "weather": {
+    "name": "极端天气", "terms": ["extreme weather", "extreme heat", "heatwave", "heatwaves", "heat wave", "heat waves", "drought", "droughts", "flood", "floods", "flooding", "storms", "storm", "hurricane", "hurricanes", "wildfire", "wildfires"]
+  },
+  "carbon": {
+    "name": "排放与减碳", "terms": ["emission", "emissions", "carbon dioxide", "carbon footprint", "net zero", "decarbonisation", "decarbonization", "carbon neutral", "methane", "co2", "carbon capture"]
+  },
+  "policy": {
+    "name": "气候政策", "terms": ["climate policy", "climate policies", "paris agreement", "climate law", "climate legislation", "climate plan", "climate plans", "climate targets", "climate talks", "ndc", "ndcs", "climate deal", "climate summit"]
+  },
+  "nature": {
+    "name": "自然保护", "terms": ["forest", "forests", "forestry", "deforestation", "conservation", "nature", "biodiversity", "wildlife", "ecosystems", "ocean", "oceans", "coral", "rainforest", "rainforests", "mangroves"]
+  }
+}
