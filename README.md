@@ -53,3 +53,7 @@ SQLite 数据库保存在本机 `var/`。同一规范网址只保存一篇文章
 `& $py -m analysis --db var/baseline.sqlite --check` 按来源输出大会编号、标题总数、finance 和 fossil fuel(s) 命中篇数，完整结果写入同目录下的 `analysis.json`。
 
 标题按词边界匹配。一个词在同篇文章出现多次只计一篇。月趋势以所选来源当月全部标题为分母，峰会对照按标题中的大会编号分组，包含会前与会后。六类主题词组见 `topics.json`，同篇可命中多个主题。TF-IDF 以全库拟合，按筛选组内的平均权重排序。
+
+## 查询服务
+
+`& $py -m uvicorn app:app --host 127.0.0.1 --port 8000` 启动后，可打开 [接口文档](http://127.0.0.1:8000/docs) 或 [COP29 资金报道示例](http://127.0.0.1:8000/api/articles?source=ccn&cop=29&exact=finance)。按 Ctrl+C 停止。默认使用 `var/news.sqlite`，可用 `NEWS_DB` 指定数据库路径。
