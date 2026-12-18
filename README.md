@@ -1,0 +1,22 @@
+# 气候报道观察室
+
+从五家英文网站的报道出发，比较 2023 至 2025 年的气候议题与 COP28、COP29、COP30 报道。研究对象是媒体标题与文中引述的观点。
+
+## 环境
+
+使用 Python 3.11。在仓库根目录打开 PowerShell。
+
+```powershell
+python -m venv .venv
+$py = ".\.venv\Scripts\python.exe"
+& $py -m pip install -r requirements.txt
+& $py -m pytest tests/test_runtime.py -q
+```
+
+只有联网补采需要 Redis。已验证的环境为 WSL2 Ubuntu 20.04 与 Redis 7.2.17。可参考 [Redis 安装文档](https://redis.io/docs/latest/operate/oss_and_stack/install/) 准备服务，在 WSL 的项目专用数据目录执行以下命令。
+
+```sh
+redis-server --bind 127.0.0.1 --port 16379 --protected-mode yes --appendonly yes
+```
+
+连接地址默认是 `redis://127.0.0.1:16379/0`，可用环境变量 `REDIS_URL` 修改。
