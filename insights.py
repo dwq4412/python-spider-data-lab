@@ -5,6 +5,7 @@ from datetime import date
 
 from analysis import MONTHS, TOPICS, cop_ids, share
 from mining import read_index
+from stance import LABELS, shifts
 from store import SITES, read_body
 from text_mining import FRAMES, GROUPS
 
@@ -125,6 +126,25 @@ def insights(db, source="", year=2026, topic="", cop=None, kind="all", value="",
         directions=Counter(v["position"] for _, _, v in statements))
     if kind == "voices":
         selected = [x for x in statements if not value or x[2]["position"] == value]
+    if meta.get("model"):
+        # 预测按引述候选句计数。同对象比较只纳入原规则已确定对象的句子。
+        counts_by_month = {m: [0] * len(LABELS) for m in MONTHS}
+        for doc in focus:
+            month = doc["published"][:7]
+            mapped = {v["span"][0]: v for v in doc["voices"]}
+            for start, end, label, score in doc.get("predictions", []):
+                info = mapped.get(start, {})
+                if target and info.get("target") != target:
+                    continue
+                counts_by_month[month][label] += 1
+                if kind == "model" and (value == month or value == month + "/" + str(label)):
+                    selected.append((doc, [start, end], dict(info, prediction=LABELS[label], confidence=score)))
+        values = list(counts_by_month.values())
+        changes = shifts(values)
+        months = [dict(key=m, counts=counts, delta=change if m < date.today().isoformat()[:7] else None)
+                  for (m, counts), change in zip(counts_by_month.items(), changes)]
+        result["model"] = dict(meta["model"], labels=LABELS, months=months)
+
     items = []
     for doc, span, voice in selected[8 * (page-1):8 * page]:
         item = {k: doc[k] for k in ("id", "title", "source", "published")}

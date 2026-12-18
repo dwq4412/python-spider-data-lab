@@ -19,8 +19,9 @@ from threadpoolctl import threadpool_limits
 from analysis import STOP
 from store import DATA, ROOT, connect, read_body
 from text_mining import inspect_text
+from stance import predict
 
-VERSION = sha256(b"".join((ROOT / f).read_bytes() for f in ("text_mining.py", "topics.json", "analysis.py"))).hexdigest()
+VERSION = sha256(b"".join((ROOT / f).read_bytes() for f in ("text_mining.py", "topics.json", "analysis.py", "mining.py"))).hexdigest()
 NOISE = STOP | set("said told year years people climate change like says say time world global million billion".split())
 
 
@@ -73,7 +74,7 @@ def unpack(blob):
     return json.loads(zlib.decompress(blob))
 
 
-def build(db):
+def build(db, labels_path=None):
     db.executescript("""
         CREATE TABLE IF NOT EXISTS features (
             digest BLOB PRIMARY KEY, version TEXT NOT NULL, payload BLOB NOT NULL
@@ -90,6 +91,8 @@ def build(db):
         except ValueError:
             damaged += copies
             continue
+        # 去掉文末订阅、引文目录和推荐区，保留阅读页完整内容和原始偏移。
+        text = re.split(r"\n\n(?:[^\n]*Want to read more stories like this\?|Further reading:?\n|Article information\n)", text)[0]
         if digest in previous:
             data = unpack(previous[digest])
             item = {key: data[key] for key in ("topics", "frames", "voices")}
@@ -102,7 +105,8 @@ def build(db):
         valid += copies
 
     groups, vocabulary = cluster(texts, features)
-    meta = dict(updated=datetime.now().isoformat(timespec="seconds"), valid=valid, unique=len(keys),
+    metrics = predict(texts, features, labels_path) if labels_path else {}
+    meta = dict(model=metrics, updated=datetime.now().isoformat(timespec="seconds"), valid=valid, unique=len(keys),
                 damaged=damaged, computed=computed, clusters=groups, vocabulary=vocabulary)
     records = [(key, VERSION, pack(item)) for key, item in zip(keys, features)]
     # 文本分析完成后一次替换，读者不会看到新聚类配上旧词表。
@@ -137,7 +141,7 @@ def main():
     if not args.db.is_file():
         parser.error("请先建库")
     with closing(connect(args.db)) as db:
-        meta = build(db)
+        meta = build(db, args.db.with_name('labels.csv'))
     print({k: v for k, v in meta.items() if k != "vocabulary"})
 
 
