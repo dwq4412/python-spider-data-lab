@@ -34,3 +34,16 @@ SQLite 数据库保存在本机 `var/`。同一规范网址只保存一篇文章
 ```
 
 查看 `var/import.json` 和 `var/sources.csv`。首次运行将基准库 `baseline.sqlite` 复制为工作库 `news.sqlite`，后续导入不覆盖工作库。旧表不提供可靠正文。
+
+## 补采全文
+
+启动 Redis，在 PowerShell 中运行。工作库有旧表时优先补齐峰会报道。没有旧表时从公开栏目发现链接，若首页全是 2026 年新文，需向后翻页。
+
+```powershell
+& $py -m collect --source reality --pages 2 --limit 5
+& $py -m collect --replay var/runs/实际运行编号.json
+```
+
+可选来源有 `reality`、`dreams`、`carbonbrief`、`conservation` 和 `ccn`。每轮核查 robots.txt，规则无法读取时停止。Redis 保存任务锁和完成标记，重放沿用原候选链接，成功任务无需再次下载。运行记录见 `var/runs/`。
+
+部分栏目使用滚动或按钮加载。可选安装 `& $py -m pip install playwright==1.66.1`，使用本机 Chrome 运行 `& $py -m collect --source dreams --dynamic --pages 3 --limit 5`。连续两次无新增即停止。网站可能改版，发现链接数与实际补齐的篇数分开记录。
