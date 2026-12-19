@@ -1,14 +1,15 @@
 """启动本机查询服务。读取已有库，无需连接爬虫、Redis 或外部模型。"""
 
 import os
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Literal
+from zlib import crc32
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
-
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 import evidence
@@ -35,6 +36,19 @@ def default_db():
     return sample if not work.exists() and sample.exists() else work
 
 
+def serve_page(name: str):
+    """给本地脚本和样式加内容版本号，避免新页面沿用旧脚本。"""
+    html = (ROOT / "static" / name).read_text(encoding="utf-8")
+
+    def versioned(match):
+        url = match.group()
+        content = (ROOT / url.lstrip("/")).read_bytes()
+        return f"{url}?v={crc32(content):08x}"
+
+    html = re.sub(r'/static/(?:vendor/)?[\w.-]+\.(?:js|css)(?=")', versioned, html)
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
 def create_app(db_path: Path) -> FastAPI:
     api = FastAPI(title="气候报道观察室")
     mode = {"sample.sqlite": "sample", "baseline.sqlite": "baseline"}.get(db_path.name, "live")
@@ -43,11 +57,11 @@ def create_app(db_path: Path) -> FastAPI:
 
     @api.get("/", include_in_schema=False)
     def home():
-        return FileResponse(ROOT / "static/full.html")
+        return serve_page("full.html")
 
     @api.get("/titles", include_in_schema=False)
     def titles():
-        return FileResponse(ROOT / "static/index.html")
+        return serve_page("index.html")
 
     def database():
         if not db_path.is_file():
