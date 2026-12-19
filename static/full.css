@@ -72,3 +72,16 @@ mark {background:#fff1c7;color:#314137}
 #panels form {margin-top:14px}
 #panels form input {max-width:none;flex:1;min-width:0}
 #panels .tags button {white-space:normal}
+
+#example,.termCount {padding:0;background:transparent;color:var(--green);font-weight:600}
+#example {margin-top:6px;font-size:14px;text-align:left}
+#example:hover,.termCount:enabled:hover {text-decoration:underline}
+.termCount {padding:4px;white-space:normal;font-variant-numeric:tabular-nums}
+.termCount:disabled {color:var(--muted);opacity:1}
+#detail .reason {background:var(--tint);padding:12px 16px;border-radius:8px}
+@media (max-width:620px) {
+  #detail table,.wide table:has(.termCount) {table-layout:fixed;overflow-wrap:anywhere}
+  #detail table th:first-child {width:34%}
+  .wide table:has(.termCount) th:last-child {width:15%}
+  .termCount {padding:3px 0}
+}

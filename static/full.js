@@ -1,4 +1,5 @@
 const controls = ["source", "year", "topic", "cop", "target"];
+const exampleTerms = "data center, data centers, data centre, data centres";
 const points = x => x == null ? "—" : (x > 0 ? "+" : "") + (100 * x).toFixed(1);
 const sum = values => values.reduce((s, n) => s + n, 0);
 const year = () => $("year").value;
@@ -39,7 +40,7 @@ async function refresh(changes = {}, jump = false) {
     const next = await get("/api/insights", {...Object.fromEntries(query), kind, value, page});
     if (id !== request) return;
     if (!data) {
-      $("source").append(...choices(next.sources));
+      $("source").append(...choices(next.sources.filter(s => s.indexed)));
       $("topic").append(...choices(next.topics));
       for (const item of next.sources) sourceNames[item.key] = item.name;
       for (const item of next.topics) topicNames[item.key] = item.name;
@@ -60,11 +61,10 @@ function render() {
   chart?.dispose();
   chart = null;
   const c = data.coverage;
-  $("total").textContent = number(c.total);
+  $("total").textContent = data.sources.filter(s => s.indexed).length;
   $("indexed").textContent = number(c.indexed);
   $("count").textContent = number(data.count);
-  $("stamp").textContent = c.updated ? "上次分析 " + c.updated.replace("T", " ") + "　·　" +
-    number(c.total - c.bodies) + " 篇缺正文，" + (c.bodies - c.indexed) + " 篇正文未入索引" : "全文分析尚未运行";
+  $("example").hidden = !c.indexed;
   if (!c.indexed) $("status").textContent = "暂无全文索引。补采后请运行 python -m mining，标题可在上方单独检索。";
   else if (!data.count) $("status").textContent = "本年筛选范围没有已分析正文，请切换年份或来源。";
   for (const b of $("tabs").children) b.setAttribute("aria-pressed", b.dataset.view === state.view);
@@ -163,8 +163,9 @@ function themes() {
   if (top) box.append(el("p", "同期变化最大　" + top.name + "　" + percent(top.before/data.before) + " → " +
     percent(top.after/data.after) + "　" + points(top.delta) + " 个百分点。每个站点月份等权时为 " + points(top.balanced) + " 个百分点。", "finding"));
   ranking("topics", "六类议题", "本年篇数与同期占比变化（百分点）。同篇可命中多类，点击核读命中句。");
-  const sites = panel("各站报道构成", "横向对照保留年份、峰会与议题，展开全部网站。选择议题后可比较各站占比变化。", "wide");
+  const sites = panel("各站报道构成", "列出三年内有入选正文的网站。保留年份、峰会与议题，可横向比较各站。", "wide");
   for (const s of data.sources) {
+    if (!s.indexed) continue;
     const item = button(s.name, () => pick("sources", s.key, s.name), "sourceRow");
     const cells = el("span");
     for (let month = 1; month <= 12; month++) {
@@ -189,7 +190,7 @@ function checkTerms() {
   input.id = "terms";
   input.maxLength = 160;
   input.setAttribute("aria-label", "待复查的英文词组");
-  input.value = state.query.get("terms") || "data center, data centers, data centre, data centres";
+  input.value = state.query.get("terms") || exampleTerms;
   const run = el("button", "复查全文");
   form.append(input, run);
   form.onsubmit = e => {
@@ -211,12 +212,34 @@ function checkTerms() {
     buttons.append(b);
   }
   box.append(buttons);
-  if (data.pairs) {
-    const sites = result.sites;
-    const items = data.sources.filter(s => sites.before[s.key] || sites.after[s.key]);
-    box.append(el("p", "同期命中篇数　" + (items.map(s => s.name + " " +
-      (sites.before[s.key] || 0) + " → " + (sites.after[s.key] || 0)).join("　") || "无匹配")));
+  if (!data.pairs) return;
+  if (result.after) {
+    const finding = el("p", "本年同期有 " + result.after + " 篇正文提到这些词，其中 " +
+      (result.after - result.body_only) + " 篇的标题也提到了。", "finding");
+    if (result.body_only) {
+      finding.append(button("查看仅正文命中的 " + result.body_only + " 篇 →",
+        () => pick("terms", "body_only", "本年同期 · 仅正文命中"), "termCount"));
+    }
+    box.append(finding);
   }
+  const rows = [];
+  for (const s of data.sources) {
+    const key = s.key;
+    if (!result.totals.before[key]) continue;
+    const cell = period => {
+      const hits = result.sites[period][key] || 0, n = result.totals[period][key];
+      const b = button(hits + "/" + n + " · " + percent(hits/n), () => {
+        $("source").value = key;
+        pick("terms", period, "合并词形");
+      }, "termCount");
+      b.disabled = !hits;
+      return b;
+    };
+    const change = (result.sites.after[key] || 0) - (result.sites.before[key] || 0);
+    rows.push([s.name, cell("before"), cell("after"), (change > 0 ? "+" : "") + change]);
+  }
+  box.append(el("p", "各站同期命中篇数 / 可比正文数。点击数字，查看该站这一期的原句。"));
+  table(box, ["来源", year()-1 + " 年", year() + " 年", "增减（篇）"], rows);
 }
 
 function discovery() {
@@ -379,20 +402,45 @@ function evidenceList() {
   $("next").disabled = page >= pages;
 }
 
-$("coverage").onclick = () => {
+function gapNote(s, count, cause = {}) {
+  const notes = [];
+  if (cause.robots === 403) notes.push("读取采集规则时收到 403，程序已停止访问该站");
+  if (cause["404"]) notes.push(cause["404"] + " 个链接返回 404");
+  if (cause.empty) notes.push(cause.empty + " 页未提取到标题或正文");
+  return s.name + " 有 " + number(count) + " 篇只有标题或摘要。" +
+    (notes.length ? notes.join("，") + "。" : "本地暂无对应的失败记录。");
+}
+
+$("coverage").onclick = async () => {
   if (!data) return;
-  ++articleRequest;
-  const c = data.coverage, box = openDetail();
-  box.append(el("h2", "全文覆盖与比较范围"),
-    el("p", "全库 " + c.total + " 篇，已存正文 " + c.bodies + " 篇，索引 " + c.indexed + " 篇。按相同内容合并计算后有 " +
-      c.unique + " 份，首发早于研究期仅供阅读 " + c.excluded + " 篇，校验异常 " + c.damaged + " 篇。补采后运行 python -m mining 更新索引。"),
-    el("p", year() + " 年各站正文覆盖，保留峰会限制。缺月仅表示本库没有样本，已有样本也可能漏采。"));
-  for (const s of data.sources) {
-    const site = c.sites[s.key] || {total: 0, bodies: 0};
-    box.append(el("h3", s.name),
-      el("p", "三年已存正文 " + site.bodies + " / " + site.total + " 篇，缺 " + (site.total - site.bodies) + " 篇。"),
-      el("p", year() + " 年入选 " + s.total + " 篇　" + (s.missing.length ? "缺月 " + s.missing.join("、") : "每月均有样本")));
+  const version = ++articleRequest;
+  const box = openDetail(), c = data.coverage;
+  box.append(el("h2", "哪些文章进入了全文分析？"),
+    el("p", "收录 " + number(c.total) + " 个标题，取得 " + number(c.bodies) +
+      " 篇正文，纳入 " + number(c.indexed) + " 篇。只有标题或摘要的记录保留在标题检索中。"));
+  const missing = data.sources.filter(s => c.sites[s.key]?.total > c.sites[s.key]?.bodies);
+  if (missing.length) {
+    const section = el("section", "", "reason");
+    box.append(section);
+    const gaps = await get("/api/gaps").catch(() => ({}));
+    if (version !== articleRequest) return;
+    for (const s of missing) {
+      const site = c.sites[s.key];
+      section.append(el("p", gapNote(s, site.total - site.bodies, gaps[s.key])));
+    }
   }
+  if (c.excluded) box.append(el("p", c.excluded + " 篇网页首发早于 2024 年，保留离线副本，仅供阅读。"));
+  if (c.damaged) box.append(el("p", c.damaged + " 篇正文校验异常，未纳入分析。"));
+  if (c.bodies > c.indexed + c.excluded + c.damaged) {
+    box.append(el("p", "有新正文等待分析，运行 python -m mining 后刷新页面。"));
+  }
+  const active = data.sources.filter(s => s.indexed);
+  if (active.length) {
+    table(box, ["正文来源", "三年入选", year() + " 年", "缺样本的月份"],
+      active.map(s => [s.name, number(s.indexed), s.total, s.missing.map(m => Number(m.slice(5))).join("、") || "无"]));
+    box.append(el("p", "年度列仅保留峰会限制。缺月表示本库没有样本，不能据此推断网站没有发稿。"));
+  }
+  if (c.updated) box.append(el("p", "上次分析 " + c.updated.replace("T", " ") + "，使用 " + number(c.unique) + " 份不同正文。"));
   const link = el("a", "查看标题检索与全库来源 →");
   link.href = "/titles";
   box.append(link);
@@ -403,10 +451,17 @@ for (const key of controls) $(key).onchange = () => {
   refresh({keep: key === "target"});
 };
 for (const b of $("tabs").children) b.onclick = () => refresh({view: b.dataset.view});
-$("reset").onclick = () => {
+function resetFilters() {
   for (const key of controls) $(key).selectedIndex = 0;
   shareMode = false;
+}
+$("reset").onclick = () => {
+  resetFilters();
   refresh({terms: ""});
+};
+$("example").onclick = () => {
+  resetFilters();
+  refresh({view: "discovery", terms: exampleTerms});
 };
 $("clear").onclick = () => pick("all", "", "入选正文");
 $("prev").onclick = () => pick(state.kind, state.value, state.name, state.page-1);

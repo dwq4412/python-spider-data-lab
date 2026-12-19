@@ -1,5 +1,6 @@
 """正文索引的同期对照、来源差异和证据检索。"""
 
+import json
 import re
 from collections import Counter, defaultdict
 from datetime import date
@@ -9,6 +10,40 @@ from mining import NAMES, NOISE, read_index
 from stance import LABELS, shifts
 from store import SITES, read_body
 from text_mining import FRAMES, GROUPS
+
+
+def gap_reasons(db, directory):
+    """只核对本库仍缺正文的网址。同一网址多次失败时保留最后一条记录。"""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'").fetchone():
+        return {}
+    missing = dict(db.execute("SELECT url, source FROM articles WHERE body_id IS NULL"))
+    runs = dict(db.execute("SELECT id, source FROM runs"))
+    latest, robots = {}, {}
+    for path in sorted(directory.glob("*.json")):
+        source = runs.get(path.stem)
+        if not source:
+            continue
+        try:
+            log = json.loads(path.read_text(encoding="utf8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(log, dict) or log.get("source") != source:
+            continue
+        robots[source] = log.get("robots_status")
+        for error in log.get("errors", []) or []:
+            if isinstance(error, list) and len(error) == 2:
+                url, cause = error
+                if missing.get(str(url)) == source:
+                    latest[url] = str(cause)
+
+    reasons = defaultdict(Counter)
+    for url, cause in latest.items():
+        if cause in ("404", "标题或正文为空"):
+            reasons[missing[url]]["404" if cause == "404" else "empty"] += 1
+    for source in set(missing.values()):
+        if robots.get(source) == 403:
+            reasons[source]["robots"] = 403
+    return reasons
 
 
 def site_month(row):
@@ -110,7 +145,7 @@ def term_matches(db, periods, terms):
     """按用户输入的字面词组复查拼写差异。每份正文只取第一处证据。"""
     words = [re.escape(k.strip()).replace(r"\ ", "[ -]+") for k in terms.split(",") if k.strip()]
     if not words:
-        return {k: [] for k in periods}
+        return {k: [] for k in (*periods, "body_only")}
     pattern = re.compile(r"\b(?:" + "|".join(words) + r")\b", re.I)
     ids = dict(db.execute("SELECT id, body_id FROM articles"))
     spans = {}
@@ -128,6 +163,8 @@ def term_matches(db, periods, terms):
                 spans[digest] = match.span() if match else None
             if spans[digest]:
                 results[key].append((row, spans[digest], None))
+    # 使用同一词组和同期样本，单独列出仅查标题会遗漏的文章。
+    results["body_only"] = [item for item in results["after"] if not pattern.search(item[0]["title"])]
     return results
 
 
@@ -178,6 +215,7 @@ def insights(db, source="", year=2026, topic="", cop=None, kind="all", value="",
                                 for d, pos, _ in hits]
         result[category].sort(key=lambda d: -d["count"])
 
+    indexed = Counter(d["source"] for d in docs)
     result["sources"] = []
     for key, (name, _) in SITES.items():
         site = [d for d in rows if d["source"] == key]
@@ -186,7 +224,7 @@ def insights(db, source="", year=2026, topic="", cop=None, kind="all", value="",
         present = {d["published"][:7] for d in base}
         missing = [m for m in MONTHS if m.startswith(str(year)) and m not in present]
         old, new = paired(yearly(site, year - 1), base, date.today())
-        result["sources"].append(dict(key=key, name=name, count=len(hits), total=len(base),
+        result["sources"].append(dict(key=key, name=name, indexed=indexed[key], count=len(hits), total=len(base),
                                       months=len(present), missing=missing, old=len(old), new=len(new),
                                       **compare(old, new, lambda d: topic in d["topics"] if topic else True)))
         if kind == "sources" and value == key:
@@ -202,6 +240,8 @@ def insights(db, source="", year=2026, topic="", cop=None, kind="all", value="",
         result["terms"] = {key: len(items) for key, items in matches.items()}
         result["terms"]["sites"] = {key: Counter(d["source"] for d, _, _ in items)
                                     for key, items in matches.items()}
+        result["terms"]["totals"] = {key: Counter(d["source"] for d in periods[key])
+                                     for key in ("before", "after")}
         if kind == "terms" and value in matches:
             selected = matches[value]
 

@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 import evidence
-from insights import insights
+from insights import gap_reasons, insights
 from analysis import MONTHS, TOPICS, classify, read_rows, select_rows, summarize
 from store import DATA, ROOT, SITES, read_body
 
@@ -62,6 +62,10 @@ def create_app(db_path: Path) -> FastAPI:
                       terms: str = Query("", max_length=160, pattern=r"^[a-zA-Z0-9 ,'-]*$"),
                       query: dict = Depends(filters), db=Depends(database)):
         return insights(db, query["source"], year, query["topic"], query["cop"], kind, value, target, page, terms)
+
+    @api.get("/api/gaps")
+    def gaps(db=Depends(database)):
+        return gap_reasons(db, db_path.parent / "runs")
 
     @api.get("/api/overview")
     def overview(query: dict = Depends(filters), db=Depends(database)):
